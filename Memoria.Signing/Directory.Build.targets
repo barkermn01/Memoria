@@ -1,0 +1,3 @@
+<Project>
+  <!-- Isolates Memoria.Signing* from the repo-root Directory.Build.* (which disable default items and require a game install). -->
+</Project>

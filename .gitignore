@@ -627,3 +627,12 @@ vcpkg_installed/
 
 # VS Code C# Dev Kit
 *.lscache
+
+## Memoria.Signing PoC: never commit key material
+Memoria.Signing.Server/keys/
+**/test-keys/
+.dev.vars
+.wrangler/
+*.key
+*.pfx
+Memoria.Signing.Server/node_modules/
