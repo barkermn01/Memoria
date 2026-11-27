@@ -1,8 +1,5 @@
-# Copy to .dev.vars (gitignored). tools/gen-test-pki.ps1 fills ISSUING_CA_KEY_B64 for you.
-# LOCAL DEVELOPMENT ONLY. Never put these in wrangler.jsonc "vars" and never deploy with DEV_STUB set.
+# Copy to .dev.vars (gitignored). The Issuing CA key is NOT here: it lives only in signing-worker/.dev.vars.
 
-# --- Issuing CA key (read ONLY by the SigningContainer Durable Object, handed to the container) ---
-ISSUING_CA_KEY_B64=
 
 # --- STUB: dev-only switch. Enables /auth/dev-login (GitHub OAuth bypass) and the stub email sender
 # --- (/dev/last-email). The Worker refuses to serve any request if this is set while ENVIRONMENT != "development".

@@ -122,6 +122,9 @@ try {
   $ui = Invoke-WebRequest "$Base/admin/pending" -Headers @{ Authorization = "Bearer $($staff.token)"; Accept = 'text/html' } -UseBasicParsing
   Check 'admin HTML UI' ($ui.Content -match 'Memoria signing admin' -and $ui.Content -match $serial)
   Check 'unknown route 404' ((Call GET /internal/sign-csr).Status -eq 404)
+  # The signing operations are NOT exposed by the public API Worker (only reachable through the service binding).
+  Check 'internal sign route not public' ((Call POST /internal/sign-csr @{ csrPem = 'x' }).Status -eq 404)
+  Check 'internal sign-blob not public' ((Call POST /internal/sign-blob @{ dataB64 = 'eA==' }).Status -eq 404)
 }
 finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

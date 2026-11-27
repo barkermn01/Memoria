@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "dev": "wrangler dev",
+    "check:isolation": "node scripts/check-key-isolation.mjs",
+    "test": "npm run check:isolation && npm run typecheck",
+    "dev": "wrangler dev -c wrangler.jsonc -c signing-worker/wrangler.jsonc",
     "migrate:local": "wrangler d1 migrations apply memoria-signing --local",
     "image": "docker build -t memoria-signing:local container",
     "pki": "powershell -NoProfile -File tools/gen-test-pki.ps1"

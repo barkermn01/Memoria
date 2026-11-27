@@ -28,21 +28,11 @@
     { "binding": "KV", "id": "00000000000000000000000000000000" }
   ],
 
-  // Signing container: OpenSSL service holding the Issuing CA key (passed at start by the DO, never in the image).
-  "containers": [
-    {
-      "class_name": "SigningContainer",
-      "scheduling_policy": "durable_object",
-      "images": { "base": { "dockerfile": "./container/Dockerfile" } }
-    }
+  // Signing is done by a SEPARATE internal Worker (signing-worker/, owns the container and the Issuing CA key).
+  // This API Worker has no key binding and no container; it only calls the signer through this service binding.
+  "services": [
+    { "binding": "SIGNER", "service": "memoria-signing-ca" }
   ],
-  "durable_objects": {
-    "bindings": [{ "name": "SIGNING", "class_name": "SigningContainer" }]
-  },
-  "exports": {
-    "SigningContainer": { "type": "durable-object", "storage": "sqlite" }
-  },
-
   // Bundle the public PKI documents (PEM) as text modules.
   "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }]
 }

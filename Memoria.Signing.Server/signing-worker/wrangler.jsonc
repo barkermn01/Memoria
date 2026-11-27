@@ -1,0 +1,28 @@
+{
+  // LOCAL DEVELOPMENT CONFIG ONLY. Never run `wrangler deploy` / `wrangler login` for the PoC.
+  // Internal signing Worker: the ONLY config that holds ISSUING_CA_KEY_B64 (secret, from signing-worker/.dev.vars).
+  // Not publicly reachable: no routes, no custom domain, workers.dev subdomain and preview URLs disabled.
+  // It is reached only through the API Worker's service binding "SIGNER".
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "memoria-signing-ca",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "SigningContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "../container/Dockerfile" } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SIGNING", "class_name": "SigningContainer" }]
+  },
+  "exports": {
+    "SigningContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // Bundle the public PKI documents (PEM) as text modules.
+  "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }]
+}

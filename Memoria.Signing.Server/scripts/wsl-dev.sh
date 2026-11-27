@@ -16,12 +16,13 @@ export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DST="$HOME/memoria-signing-poc"
 mkdir -p "$DST"
-# keys/ is never copied: the container receives the Issuing CA key from .dev.vars only.
+# keys/ is never copied: the container receives the Issuing CA key from signing-worker/.dev.vars only.
 rsync -a --delete --exclude node_modules --exclude .wrangler --exclude keys "$SRC"/ "$DST"/
 cd "$DST"
 case "$1" in
-  install) npm ci --no-audit --no-fund && npx tsc --noEmit && echo "typecheck OK" ;;
+  install) npm ci --no-audit --no-fund && npm test && echo "isolation check + typecheck OK" ;;
   migrate) npx wrangler d1 migrations apply memoria-signing --local ;;
-  dev) exec npx wrangler dev --ip 0.0.0.0 --port 8787 ;;
+  # Two Workers in one session: API Worker (primary, :8787) + internal signing Worker (reached only via service binding).
+  dev) exec npx wrangler dev -c wrangler.jsonc -c signing-worker/wrangler.jsonc --ip 0.0.0.0 --port 8787 ;;
   *) echo "usage: $0 install|migrate|dev"; exit 2 ;;
 esac

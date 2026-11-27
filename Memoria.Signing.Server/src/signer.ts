@@ -1,10 +1,9 @@
 import type { Env } from "./env";
 import { HttpError } from "./util";
 
-/** Thin client for the container-internal signing routes. Everything goes through the SigningContainer DO. */
+/** Thin client for the internal signing Worker (service binding SIGNER). This Worker never sees the CA key. */
 async function call<T>(env: Env, path: string, body: unknown): Promise<T> {
-  const stub = env.SIGNING.getByName("issuing-ca-1");
-  const res = await stub.fetch(
+  const res = await env.SIGNER.fetch(
     new Request(`http://container${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },

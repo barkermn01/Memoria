@@ -7,8 +7,6 @@ import type { Env } from "./env";
 import { requestCertificate, requestStatus, submitCsr, verifyEmail } from "./requests";
 import { HttpError, json, text } from "./util";
 
-export { SigningContainer } from "./container";
-
 const UUID = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
 const SERIAL = "([0-9A-Fa-f]{2,40})";
 

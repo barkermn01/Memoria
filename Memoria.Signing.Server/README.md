@@ -3,9 +3,10 @@
 Cloudflare Worker + Cloudflare Container for the Memoria mod-signing PoC (see `docs/mod-signing-handoff.md`, section 8).
 LOCAL ONLY: never run `wrangler deploy` or `wrangler login`; the D1/KV ids in `wrangler.jsonc` are placeholders.
 
-- `src/` Worker: API, Turnstile, GitHub OAuth, orchestration, Worker-rendered admin UI. Never signs anything itself.
+- `src/` API Worker (`memoria-signing`): API, Turnstile, GitHub OAuth, orchestration, Worker-rendered admin UI. Never signs anything itself and has NO CA key, container or Durable Object; it calls the signer through the service binding `SIGNER`.
+- `signing-worker/` internal signing Worker (`memoria-signing-ca`): owns the `SigningContainer` Durable Object and is the ONLY config with `ISSUING_CA_KEY_B64` (`signing-worker/.dev.vars`). `workers_dev=false`, no routes; fetch serves only the four internal POST operations.
 - `container/` signing service image (Node + OpenSSL). Internal routes only, reachable solely through the
-  `SigningContainer` Durable Object allowlist: `/internal/validate-csr`, `/internal/sign-csr`, `/internal/generate-crl`,
+  signing Worker and the `SigningContainer` Durable Object allowlist: `/internal/validate-csr`, `/internal/sign-csr`, `/internal/generate-crl`,
   `/internal/sign-blob` (DLL blocklist signature).
 - `migrations/0001_init.sql` D1 schema: developers, cert_requests, certificates, revocations.
 - KV: published CRLs and signed blocklist, email codes (15 min TTL), OAuth state (10 min TTL), sessions.
@@ -30,14 +31,14 @@ All gated by `DEV_STUB=1` from `.dev.vars`; the Worker refuses every request if 
 
 ## Running locally (Windows host)
 
-wrangler cannot run Containers in local dev on native Windows, so `wrangler dev` runs inside WSL2.
+wrangler cannot run Containers in local dev on native Windows, so `wrangler dev` runs inside WSL2 (one session, two configs: `-c wrangler.jsonc -c signing-worker/wrangler.jsonc`; the API Worker is the primary on :8787, the signing Worker is reachable only via its service binding).
 Prerequisites: Docker Desktop (WSL integration), WSL >= 3.0 (kernel 6.x: the 5.15 kernel lacks the `xt_socket`
 netfilter match that the Containers egress sidecar needs), Node >= 22.12 in WSL via nvm (tested: v22.23.5).
 
 ```powershell
 cd Memoria.Signing.Server
 npm ci                                  # Windows install (typecheck/editor only)
-npx tsc --noEmit
+npm test                                # key-isolation check + tsc --noEmit
 powershell -File tools/gen-test-pki.ps1 # once: Root + 1 Issuing CA generated INSIDE the container image, writes .dev.vars
 $s = '/mnt/d/code/Memoria-signing-poc/Memoria.Signing.Server/scripts/wsl-dev.sh'
 wsl -d Ubuntu -- bash $s install
@@ -46,14 +47,18 @@ wsl -d Ubuntu -- bash $s dev            # http://localhost:8787 from Windows
 powershell -File scripts/smoke.ps1      # every route incl. container sign/CRL/blocklist, verified with OpenSSL
 ```
 
-## Key custody (PoC caveat)
+## Key custody
 
-Cloudflare Containers receive secrets only through the owning Worker's environment. The Issuing CA key
-(`ISSUING_CA_KEY_B64`) is read only inside `SigningContainer` (`src/container.ts`) to inject it into the container at
-start; no route handler, log or response touches it, and it is not baked into the image. So "the Worker never holds
-the CA key" holds at the code level, not as platform isolation. The Root key is not given to the Worker or the
-container at all: the Root CRL is produced once by `tools/gen-test-pki.ps1`.
-
+Cloudflare Containers receive secrets only through the owning Worker's environment, so the container lives in its
+own Worker. The API Worker (everything public: routes, admin UI, OAuth, D1/KV) has no `ISSUING_CA_KEY_B64`, no
+container and no Durable Object; it can only call four internal signing operations through a service binding.
+The signing Worker holds the key (Cloudflare Secret in a real deployment, `signing-worker/.dev.vars` locally),
+injects it into the container at start (not baked into the image), has no public routes (`workers_dev=false`,
+`preview_urls=false`) and rejects anything except those four POST paths.
+`npm run check:isolation` (part of `npm test`) fails if the key identifier appears in the API Worker's config,
+secrets files or sources, if the API Worker declares a container/DO, or if the signing Worker gains routes,
+workers.dev or preview URLs. The Root key is not given to any Worker or container: the Root CRL is produced once by
+`tools/gen-test-pki.ps1`.
 ## Placeholder OID
 
 `1.3.6.1.4.1.99999.1` is NOT a registered Private Enterprise Number. It is used for the `MemoriaCert=v1` extension

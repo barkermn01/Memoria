@@ -1,9 +1,8 @@
-import type { SigningContainer } from "./container";
-
 export interface Env {
   DB: D1Database;
   KV: KVNamespace;
-  SIGNING: DurableObjectNamespace<SigningContainer>;
+  /** Service binding to the internal signing Worker (signing-worker/), which alone holds the Issuing CA key. */
+  SIGNER: Fetcher;
 
   // wrangler.jsonc vars
   ENVIRONMENT: string;
@@ -11,8 +10,6 @@ export interface Env {
   STAFF_GITHUB_LOGINS: string;
 
   // Secrets (.dev.vars locally; `wrangler secret put` in a real deployment)
-  /** Read ONLY by SigningContainer (src/container.ts); the Worker's request handlers never touch it. */
-  ISSUING_CA_KEY_B64: string;
   TURNSTILE_SECRET: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;

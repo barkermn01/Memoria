@@ -1,0 +1,3 @@
+# Copy to signing-worker/.dev.vars (gitignored). tools/gen-test-pki.ps1 fills it for you.
+# LOCAL DEVELOPMENT ONLY. This is the ONLY place the Issuing CA key may live; never add it to the API Worker's .dev.vars.
+ISSUING_CA_KEY_B64=

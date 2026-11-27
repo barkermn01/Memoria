@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import issuingCertPem from "../pki/issuing.crt.pem";
-import type { Env } from "./env";
+import issuingCertPem from "../../pki/issuing.crt.pem";
+import type { SigningEnv as Env } from "./env";
 
 const PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
@@ -19,11 +19,10 @@ const b64 = (s: string) => btoa(s);
 /**
  * Durable Object that owns the signing Container (OpenSSL service holding the Issuing CA key).
  *
- * KEY CUSTODY NOTE: Cloudflare Containers receive secrets only through the owning Worker's environment.
- * Here the Issuing CA key is read exclusively inside this class, only to inject it into the container as
- * an environment variable at start; no route handler, log line or response ever sees it. The key is not
- * part of the image. (Handoff section 2: "Worker never holds the CA key" is satisfied at the code level,
- * not at the platform-isolation level; see README "Key custody".)
+ * KEY CUSTODY: Cloudflare Containers receive secrets only through the owning Worker's environment, so this
+ * class lives in a dedicated signing Worker (signing-worker/) that is the ONLY config with ISSUING_CA_KEY_B64.
+ * That Worker has no public routes and is reached only through the API Worker's service binding. The key is
+ * injected into the container as an environment variable at start and is not part of the image.
  */
 export class SigningContainer extends DurableObject<Env> {
   private starting: Promise<void> | undefined;
