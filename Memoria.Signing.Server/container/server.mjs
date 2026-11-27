@@ -65,9 +65,23 @@ async function ensureCa() {
   return dir;
 }
 
+// OpenSSL's -subj silently DROPS attributes given as raw numeric OIDs, so the platform-handle attribute types
+// are registered under short names through an oid_section that every openssl invocation loads (OPENSSL_CONF).
+const OID_CONF = path.join(tmpdir(), "memoria-oids.cnf");
+const oidConfReady = writeFile(OID_CONF, [
+  "openssl_conf = openssl_init",
+  "[openssl_init]", "oid_section = memoria_oids",
+  "[memoria_oids]",
+  `memoriaNexusHandle = ${OID_NEXUS}`,
+  `memoriaGitHubHandle = ${OID_GITHUB}`,
+  `memoriaDiscordHandle = ${OID_DISCORD}`,
+  "",
+].join("\n"));
+
 async function openssl(args, input) {
+  await oidConfReady;
   try {
-    const child = promisify(execFile)("openssl", args, { maxBuffer: 4 * 1024 * 1024 });
+    const child = promisify(execFile)("openssl", args, { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, OPENSSL_CONF: OID_CONF } });
     if (input !== undefined) child.child.stdin.end(input);
     return await child;
   } catch (e) {
@@ -113,9 +127,10 @@ function buildSubject(s) {
     if (typeof s.email !== "string" || !EMAIL_RE.test(s.email)) throw new HttpError(400, "subject.email is invalid.");
     parts.push(["emailAddress", s.email]);
   }
-  for (const [key, oid, label] of [["nexus", OID_NEXUS, "Nexus"], ["github", OID_GITHUB, "GitHub"], ["discord", OID_DISCORD, "Discord"]]) {
+  // Short names are defined in OID_CONF (see openssl()); they map to the placeholder OIDs above.
+  for (const [key, name] of [["nexus", "memoriaNexusHandle"], ["github", "memoriaGitHubHandle"], ["discord", "memoriaDiscordHandle"]]) {
     const v = checkName(`subject.${key}`, s[key], false);
-    if (v) parts.push([oid, v]);
+    if (v) parts.push([name, v]);
   }
   // Every value was restricted to a charset that cannot contain '/', '=' or '\', so no subject injection.
   return parts.map(([k, v]) => `/${k}=${v}`).join("");
