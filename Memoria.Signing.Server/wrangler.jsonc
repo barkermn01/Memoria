@@ -1,0 +1,48 @@
+{
+  // LOCAL DEVELOPMENT CONFIG ONLY. Never run `wrangler deploy` / `wrangler login` for the PoC.
+  // The D1/KV ids below are placeholders that only mean something to `wrangler dev` (local simulators).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "memoria-signing",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // DEV_STUB is deliberately NOT here: it may only come from .dev.vars (not deployed), and the Worker
+  // additionally refuses to serve if DEV_STUB is set while ENVIRONMENT is not "development".
+  "vars": {
+    "ENVIRONMENT": "development",
+    "PUBLIC_BASE_URL": "http://localhost:8787",
+    "STAFF_GITHUB_LOGINS": "memoria-staff-dev"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "memoria-signing",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "kv_namespaces": [
+    { "binding": "KV", "id": "00000000000000000000000000000000" }
+  ],
+
+  // Signing container: OpenSSL service holding the Issuing CA key (passed at start by the DO, never in the image).
+  "containers": [
+    {
+      "class_name": "SigningContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./container/Dockerfile" } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SIGNING", "class_name": "SigningContainer" }]
+  },
+  "exports": {
+    "SigningContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+
+  // Bundle the public PKI documents (PEM) as text modules.
+  "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }]
+}
