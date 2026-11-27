@@ -64,3 +64,14 @@ workers.dev or preview URLs. The Root key is not given to any Worker or containe
 `1.3.6.1.4.1.99999.1` is NOT a registered Private Enterprise Number. It is used for the `MemoriaCert=v1` extension
 (`.1`) and the Nexus/GitHub/Discord subject attributes (`.2.1`-`.2.3`) and must be replaced with a registered arc
 (keep `container/server.mjs` and `Memoria.Signing/MemoriaOids.cs` in sync).
+
+## End-to-end test
+`scripts/run-e2e.ps1` starts `wrangler dev` in WSL2 (install, D1 migrate, dev), waits until `GET /crl/root.crl` answers, runs
+`dotnet test Memoria.Signing.sln --filter Category=E2E` with `MEMORIA_SIGNING_E2E=1`, then stops wrangler/workerd, deletes the
+WSL copy's `.wrangler` simulator state and removes leftover signing containers. Use `-NoStart` against an already running stack.
+Flow (`Memoria.Signing.Tests/E2E/EndToEndTests.cs`): dev-login (STUB) -> CSR -> email code from the STUB mailbox -> verify ->
+staff approve (container signs) -> fetch certificate -> `AcceptCertificate` against the embedded Root -> `signtool` signs a
+real compiled DLL -> `VerifyDll` Trusted -> tampered copy refused -> unreachable server changes nothing -> admin revoke ->
+Issuing CRL republished -> client `CrlStore.Refresh` -> `RevocationRescan` returns Refuse (CertRevoked, with reason) ->
+DLL-hash blocklist add -> Refuse (DllBlocklisted). Without `MEMORIA_SIGNING_E2E=1` the test is skipped. Store entries
+(`CurrentUser\My`) and temp dirs are removed in `finally`.
