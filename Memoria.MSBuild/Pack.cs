@@ -1,4 +1,4 @@
-﻿#define NEEDS_SIGNING
+﻿//#define NEEDS_SIGNING
 
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
