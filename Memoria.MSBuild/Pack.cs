@@ -32,6 +32,8 @@ namespace Memoria.MSBuild
         [Required]
         public String TargetName { get; set; }
 
+        public Boolean IncludeSpecialEffectPlugin { get; set; }
+
         private readonly TaskLoggingHelper _log;
 
         public Pack()
@@ -48,9 +50,16 @@ namespace Memoria.MSBuild
             public BinaryWriter Bw;
             public Dictionary<string, ushort> PathMap;
         }
+        private class PackedFileLogEntry
+        {
+            public string TargetRelativePath;
+            public DateTime LastWriteTimeUtc;
+        }
         private List<PackFileOperationArgs> packFileOperations = new List<PackFileOperationArgs>();
 
         private const string SignatureThumbprint = "6a4b8703f734159aab70a7fccd38cd2575bb81bf";
+        private const Int64 PackedDataMagic = 0x004149524F4D454D; // MEMORIA\0
+        private const Int32 PackedDataFooterSize = 3 * sizeof(Int64);
 
         // Third-party files signed through a Windows security catalog rather than an embedded signature.
         // HasEmbeddedSignature cannot see those, and signing them would change their hash so it no longer matches the publisher's catalog.
@@ -68,29 +77,10 @@ namespace Memoria.MSBuild
             using (FileStream fs = File.OpenRead(path))
             using (BinaryReader br = new BinaryReader(fs))
             {
-                if (fs.Length < 0x40 || br.ReadUInt16() != 0x5A4D) // MZ
+                Int64 securityEntry = GetSecurityDirectoryEntryOffset(fs);
+                if (securityEntry < 0)
                     return false;
-                fs.Seek(0x3C, SeekOrigin.Begin);
-                UInt32 pe = br.ReadUInt32(); // e_lfanew
-                if (pe == 0 || (Int64)pe + 24 + 2 > fs.Length)
-                    return false;
-                fs.Seek(pe, SeekOrigin.Begin);
-                if (br.ReadUInt32() != 0x00004550) // PE\0\0
-                    return false;
-                // File positions are Int64 (FileStream.Seek / Length); widening before adding avoids 32-bit wrap-around.
-                Int64 optionalHeader = (Int64)pe + 24;
-                fs.Seek(optionalHeader, SeekOrigin.Begin);
-                UInt16 optionalMagic = br.ReadUInt16();
-                Int64 dataDirectories;
-                if (optionalMagic == 0x20B) // PE32+
-                    dataDirectories = optionalHeader + 112;
-                else if (optionalMagic == 0x10B) // PE32
-                    dataDirectories = optionalHeader + 96;
-                else
-                    return false;
-                if (dataDirectories + 5 * 8 > fs.Length)
-                    return false;
-                fs.Seek(dataDirectories + 4 * 8, SeekOrigin.Begin);
+                fs.Position = securityEntry;
                 UInt32 certOffset = br.ReadUInt32();
                 UInt32 certSize = br.ReadUInt32();
                 return certOffset != 0 && certSize != 0;
@@ -99,24 +89,36 @@ namespace Memoria.MSBuild
 
         public Boolean Execute()
         {
+            String specialEffectPluginPath = Path.Combine(TargetDir, DeploymentFileSet.SpecialEffectPlugin.SourceRelativePath);
+            if (IncludeSpecialEffectPlugin && !File.Exists(specialEffectPluginPath))
+            {
+                _log.LogError("The requested FF9SpecialEffectPlugin NativeAOT library was not found: {0}", specialEffectPluginPath);
+                return false;
+            }
+
             if (BuildEnvironment.IsDebug)
                 Debugger.Launch();
 
             Stopwatch sw = Stopwatch.StartNew();
-            using (FileStream executableFile = File.OpenWrite(TargetPath))
+            using (FileStream executableFile = File.Open(TargetPath, FileMode.Open, FileAccess.ReadWrite))
             {
-                Int64 compressedDataPosition = 0;
+                RemovePackedData(executableFile);
+                Int64 compressedDataPosition = executableFile.Length;
                 Int64 uncompressedDataSize = 0;
+                executableFile.Position = compressedDataPosition;
 
                 using (GZipStream compressStream = new GZipStream(executableFile, CompressionMode.Compress, true))
                 using (BinaryWriter bw = new BinaryWriter(compressStream))
                 {
-                    executableFile.Seek(0, SeekOrigin.End);
-                    compressedDataPosition = executableFile.Position;
-
                     Dictionary<String, UInt16> pathMap = new Dictionary<String, UInt16>(capacity: 400);
                     foreach (DeploymentFileDefinition file in DeploymentFileSet.Files)
+                    {
                         AddPackDefinition(file, compressStream, bw, pathMap, ref uncompressedDataSize);
+                    }
+                    if (IncludeSpecialEffectPlugin)
+                    {
+                        AddPackDefinition(DeploymentFileSet.SpecialEffectPlugin, compressStream, bw, pathMap, ref uncompressedDataSize);
+                    }
 #if NEEDS_SIGNING
                     StartSigning();
 #endif
@@ -132,7 +134,7 @@ namespace Memoria.MSBuild
 
                 using (BinaryWriter bw = new BinaryWriter(executableFile))
                 {
-                    bw.Write(0x004149524F4D454D); // MEMORIA\0
+                    bw.Write(PackedDataMagic);
                     bw.Write(uncompressedDataSize);
                     bw.Write(compressedDataPosition);
                 }
@@ -170,6 +172,110 @@ namespace Memoria.MSBuild
             process.WaitForExit();
 #endif
             return true;
+        }
+
+        private static void RemovePackedData(FileStream executableFile)
+        {
+            // A previously signed build ends with [trailer][0-7 bytes signtool padding][certificate table], not with the trailer.
+            // Drop that signature first (the exe is re-signed after packing), so the old payload below can be found and removed.
+            Int64 executableSize = RemoveAuthenticodeSignature(executableFile);
+            using (BinaryReader reader = new BinaryReader(executableFile, Encoding.UTF8, true))
+            {
+                // Incremental builds can keep the already packed executable. Follow all old
+                // footers so files bloated by earlier builds are restored to the original host.
+                Int32 signaturePadding = executableSize != executableFile.Length ? 7 : 0; // only right after a removed signature
+                while (executableSize >= PackedDataFooterSize)
+                {
+                    Int64 footerPosition = -1;
+                    for (Int32 padding = 0; padding <= signaturePadding && executableSize - PackedDataFooterSize - padding >= 0; padding++)
+                    {
+                        executableFile.Position = executableSize - PackedDataFooterSize - padding;
+                        if (reader.ReadInt64() == PackedDataMagic)
+                        {
+                            footerPosition = executableFile.Position - sizeof(Int64);
+                            break;
+                        }
+                    }
+                    signaturePadding = 0;
+                    if (footerPosition < 0)
+                    {
+                        break;
+                    }
+
+                    Int64 uncompressedDataSize = reader.ReadInt64();
+                    Int64 compressedDataPosition = reader.ReadInt64();
+                    if (uncompressedDataSize < 0 || compressedDataPosition <= 0 || compressedDataPosition > footerPosition - 3)
+                    {
+                        throw new InvalidDataException("Invalid existing Memoria payload footer.");
+                    }
+
+                    executableFile.Position = compressedDataPosition;
+                    if (reader.ReadByte() != 0x1F || reader.ReadByte() != 0x8B || reader.ReadByte() != 0x08)
+                    {
+                        throw new InvalidDataException("Invalid existing Memoria payload gzip header.");
+                    }
+
+                    executableSize = compressedDataPosition;
+                }
+            }
+
+            executableFile.SetLength(executableSize);
+        }
+
+        /// <summary>
+        /// If the PE ends with an Authenticode certificate table (left by signing a previous build), clears the
+        /// IMAGE_DIRECTORY_ENTRY_SECURITY entry and returns the file length without that table. Otherwise returns the file length.
+        /// The file itself is only truncated later by <see cref="RemovePackedData"/>.
+        /// </summary>
+        private static Int64 RemoveAuthenticodeSignature(FileStream executableFile)
+        {
+            Int64 securityEntry = GetSecurityDirectoryEntryOffset(executableFile);
+            if (securityEntry < 0)
+                return executableFile.Length;
+            using (BinaryReader reader = new BinaryReader(executableFile, Encoding.UTF8, true))
+            using (BinaryWriter writer = new BinaryWriter(executableFile, Encoding.UTF8, true))
+            {
+                executableFile.Position = securityEntry;
+                UInt32 certOffset = reader.ReadUInt32();
+                UInt32 certSize = reader.ReadUInt32();
+                if (certOffset == 0 || certSize == 0 || (Int64)certOffset + certSize != executableFile.Length)
+                    return executableFile.Length;
+                executableFile.Position = securityEntry;
+                writer.Write((UInt64)0);
+                writer.Flush();
+                return certOffset;
+            }
+        }
+
+        /// <summary>File offset of the IMAGE_DIRECTORY_ENTRY_SECURITY data directory entry, or -1 if the file is not a PE.</summary>
+        private static Int64 GetSecurityDirectoryEntryOffset(FileStream fs)
+        {
+            using (BinaryReader br = new BinaryReader(fs, Encoding.UTF8, true))
+            {
+                fs.Position = 0;
+                if (fs.Length < 0x40 || br.ReadUInt16() != 0x5A4D) // MZ
+                    return -1;
+                fs.Position = 0x3C;
+                UInt32 pe = br.ReadUInt32(); // e_lfanew
+                if (pe == 0 || (Int64)pe + 24 + 2 > fs.Length)
+                    return -1;
+                fs.Position = pe;
+                if (br.ReadUInt32() != 0x00004550) // PE\0\0
+                    return -1;
+                // File positions are Int64 (FileStream.Seek / Length); widening before adding avoids 32-bit wrap-around.
+                Int64 optionalHeader = (Int64)pe + 24;
+                fs.Position = optionalHeader;
+                UInt16 optionalMagic = br.ReadUInt16();
+                Int64 dataDirectories;
+                if (optionalMagic == 0x20B) // PE32+
+                    dataDirectories = optionalHeader + 112;
+                else if (optionalMagic == 0x10B) // PE32
+                    dataDirectories = optionalHeader + 96;
+                else
+                    return -1;
+                Int64 entry = dataDirectories + 4 * 8;
+                return entry + 8 <= fs.Length ? entry : -1;
+            }
         }
 
         private void AddPackOptionalFile(String sourceFileRelativePath, String targetFileRelativePath, GZipStream output, BinaryWriter bw, Dictionary<String, UInt16> pathMap, ref Int64 uncompressedDataSize)
@@ -277,7 +383,7 @@ namespace Memoria.MSBuild
             });
         }
 
-        private void PackFile(string filePath, String targetRelativePath, GZipStream output, BinaryWriter bw, Dictionary<String, UInt16> pathMap, ref Int64 uncompressedDataSize)
+        private DateTime PackFile(string filePath, String targetRelativePath, GZipStream output, BinaryWriter bw, Dictionary<String, UInt16> pathMap, ref Int64 uncompressedDataSize)
         {
             FileInfo file = new FileInfo(filePath);
             String[] targetPathParts = targetRelativePath.Split(Path.DirectorySeparatorChar);
@@ -309,9 +415,7 @@ namespace Memoria.MSBuild
                 inputFile.CopyTo(output);
 
             uncompressedDataSize += fileSize;
-            _log.LogMessage(MessageImportance.High, "{0}Packing [{1}]:{0}File size: {2}{0}Last write time: {3}{0} Total size: {4}{0}", Environment.NewLine, targetRelativePath, fileSize, file.LastWriteTimeUtc, uncompressedDataSize);
-
-            _log.LogMessage(targetRelativePath);
+            return file.LastWriteTimeUtc;
         }
 
         private void StartSigning()
@@ -357,10 +461,80 @@ namespace Memoria.MSBuild
 
         private void StartPacking(ref Int64 uncompressedDataSize)
         {
+            List<PackedFileLogEntry> packedFiles = new List<PackedFileLogEntry>(packFileOperations.Count);
             foreach (var args in packFileOperations)
             {
-                PackFile(args.File, args.TargetRelativePath, args.Output, args.Bw, args.PathMap, ref uncompressedDataSize);
+                try
+                {
+                    DateTime lastWriteTimeUtc = PackFile(args.File, args.TargetRelativePath, args.Output, args.Bw, args.PathMap, ref uncompressedDataSize);
+                    packedFiles.Add(new PackedFileLogEntry
+                    {
+                        TargetRelativePath = args.TargetRelativePath,
+                        LastWriteTimeUtc = lastWriteTimeUtc
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _log.LogError("Failed to pack file [{0}] as [{1}]: {2}", args.File, args.TargetRelativePath, ex.Message);
+                    throw;
+                }
             }
+
+            LogPackedFiles(packedFiles);
+        }
+
+        private void LogPackedFiles(List<PackedFileLogEntry> packedFiles)
+        {
+            Dictionary<String, PackedFileLogEntry> filesByPath = new Dictionary<String, PackedFileLogEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (PackedFileLogEntry entry in packedFiles)
+            {
+                if (!filesByPath.TryGetValue(entry.TargetRelativePath, out PackedFileLogEntry existingEntry) || entry.LastWriteTimeUtc < existingEntry.LastWriteTimeUtc)
+                    filesByPath[entry.TargetRelativePath] = entry;
+            }
+
+            HashSet<String> loggedPaths = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (PackedFileLogEntry entry in packedFiles)
+            {
+                if (!loggedPaths.Add(entry.TargetRelativePath))
+                    continue;
+
+                PackedFileLogEntry loggedEntry = filesByPath[entry.TargetRelativePath];
+                String displayedPath = loggedEntry.TargetRelativePath;
+                DateTime displayedTime = loggedEntry.LastWriteTimeUtc;
+                if (TryGetPlatformPath(entry.TargetRelativePath, out String platform, out String relativePath))
+                {
+                    String otherPlatform = platform.Equals("x64", StringComparison.OrdinalIgnoreCase) ? "x86" : "x64";
+                    String otherPath = Path.Combine(otherPlatform, relativePath);
+                    if (filesByPath.TryGetValue(otherPath, out PackedFileLogEntry otherEntry))
+                    {
+                        loggedPaths.Add(otherPath);
+                        displayedPath = "(x64|x86)" + Path.DirectorySeparatorChar + relativePath;
+                        if (otherEntry.LastWriteTimeUtc < displayedTime)
+                            displayedTime = otherEntry.LastWriteTimeUtc;
+                    }
+                }
+
+                _log.LogMessage(MessageImportance.Low, "{0}  ({1:yyyy-MM-dd HH:mm:ss})", displayedPath, displayedTime);
+            }
+        }
+
+        private static Boolean TryGetPlatformPath(String path, out String platform, out String relativePath)
+        {
+            Int32 separatorIndex = path.IndexOf(Path.DirectorySeparatorChar);
+            if (separatorIndex > 0)
+            {
+                platform = path.Substring(0, separatorIndex);
+                if (platform.Equals("x64", StringComparison.OrdinalIgnoreCase) || platform.Equals("x86", StringComparison.OrdinalIgnoreCase))
+                {
+                    relativePath = path.Substring(separatorIndex + 1);
+                    return true;
+                }
+            }
+
+            platform = null;
+            relativePath = null;
+            return false;
         }
     }
 }

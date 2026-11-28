@@ -277,6 +277,7 @@
     <Compile Include="Global\battle\BattleRainRenderer.cs" />
     <Compile Include="Global\EFFECT_GLOW.cs" />
     <Compile Include="Global\NormalSolver.cs" />
+    <Compile Include="Global\SavePageNumber.cs" />
     <Compile Include="Global\Sound\SaXAudio\AudioEffectManager.cs" />
     <Compile Include="Global\Sound\SaXAudio\EffectPreset.cs" />
     <Compile Include="Global\Sound\SaXAudio\SaXAudio.cs" />
@@ -510,6 +511,8 @@
     <Compile Include="Memoria\Assets\3DModel\AnimationClipReader.cs" />
     <Compile Include="Memoria\Assets\ModelViewer\BoneHierarchyNode.cs" />
     <Compile Include="Memoria\Assets\ModelViewer\ModelViewerScene.cs" />
+    <Compile Include="Memoria\Debugging\BattleLaunch.cs" />
+    <Compile Include="Memoria\Debugging\GameLaunchOptions.cs" />
     <Compile Include="Memoria\Assets\Text\Dialogs\DialogBoxSymbols.cs" />
     <Compile Include="Memoria\Assets\Text\Dialogs\FFIXTextTag.cs" />
     <Compile Include="Memoria\Assets\Text\Dialogs\FFIXTextTagCode.cs" />
@@ -710,7 +713,7 @@
     <Compile Include="Global\ff9\Battle\FF9BattleDB.GEO.cs" />
     <Compile Include="Global\ff9\Battle\FF9BattleDB.SceneData.cs" />
     <Compile Include="Global\ff9\Battle\FF9BattleDB.cs" />
-    <Compile Include="Global\ff9\Battle\FF9BattleDBHeightAndRadius.cs" />
+    <Compile Include="Global\ff9\FF9DBModelParameters.cs" />
     <Compile Include="Global\ff9\Battle\FF9BattleLoadState.cs" />
     <Compile Include="Global\ff9\ff9.cs" />
     <Compile Include="Global\ff9\FF9BatteSoundWeaponSndEffectType.cs" />
@@ -1462,9 +1465,14 @@
     <ProjectReference Include="..\Memoria.Prime\Memoria.Prime.csproj" />
     <ProjectReference Include="..\Memoria.XInputDotNetPure\Memoria.XInputDotNetPure.csproj" />
     <ProjectReference Include="..\UnityEngine.UI\UnityEngine.UI.csproj" />
+    <ProjectReference Include="..\FF9SpecialEffectPlugin\FF9SpecialEffectPlugin.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Properties>Configuration=$(Configuration)</Properties>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
     <ProjectReference Include="..\SaXAudio\SaXAudio.vcxproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-      <SetPlatform>Platform=x64</SetPlatform>
+      <Properties>Configuration=$(Configuration);Platform=x64</Properties>
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>

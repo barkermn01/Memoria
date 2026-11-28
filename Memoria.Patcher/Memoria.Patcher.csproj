@@ -3812,10 +3812,13 @@
       <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
     </ProjectReference>
   </ItemGroup>
-  <Target Name="MemoriaPatcherAfterBuild" AfterTargets="AfterBuild">
-    <Pack SolutionDir="$(SolutionDir)" TargetPath="$(TargetDir)$(AssemblyName)$(_NativeExecutableExtension)" TargetDir="$(TargetDir)" TargetName="$(TargetName)" />
+  <Target Name="MemoriaPatcherAfterBuild" AfterTargets="AfterBuild" Condition="'$(PublishSingleFile)' != 'true'">
+    <Pack SolutionDir="$(SolutionDir)" TargetPath="$(TargetDir)$(AssemblyName)$(_NativeExecutableExtension)" TargetDir="$(TargetDir)" TargetName="$(TargetName)" IncludeSpecialEffectPlugin="$(IncludeSpecialEffectPlugin)" />
   </Target>
-  <Target Name="MemoriaPatcherDeployOutput" AfterTargets="Build">
+  <Target Name="MemoriaPatcherAfterPublish" AfterTargets="Publish" Condition="'$(PublishSingleFile)' == 'true'">
+    <Pack SolutionDir="$(SolutionDir)" TargetPath="$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)" TargetDir="$(TargetDir)" TargetName="$(TargetName)" IncludeSpecialEffectPlugin="$(IncludeSpecialEffectPlugin)" />
+  </Target>
+  <Target Name="MemoriaPatcherDeployOutput" AfterTargets="Build" Condition="'$(CI)' != 'true'">
     <Deploy SolutionDir="$(SolutionDir)" OutputDir="$(SolutionDir)Output" GamePath="$(MemoriaGamePath)" />
   </Target>
 </Project>
