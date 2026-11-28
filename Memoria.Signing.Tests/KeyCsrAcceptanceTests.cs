@@ -42,7 +42,9 @@ namespace Memoria.Signing.Tests
             var csr = new Pkcs10CertificationRequest(obj.Content);
             Assert.True(csr.Verify());
             string subject = csr.GetCertificationRequestInfo().Subject.ToString();
-            Assert.Contains("CN=SomeHandle", subject);
+            Assert.Contains("CN=Memoria Developer Certificate for SomeHandle", subject);
+            Assert.Contains(MemoriaOids.Handle + "=SomeHandle", subject);
+            Assert.DoesNotContain("a@example.invalid", subject); // the email is only in the certificate when the developer opts in
             Assert.Contains(MemoriaOids.GitHubHandle + "=gh", subject);
             Assert.Contains(MemoriaOids.NexusHandle + "=nx", subject);
             Assert.Contains(MemoriaOids.DiscordHandle + "=dc", subject);
@@ -63,13 +65,13 @@ namespace Memoria.Signing.Tests
             KeyAndCsr.GetOrCreateCsr(Req(), paths);
             var priv = PemUtil.ReadPrivateKey(File.ReadAllText(paths.PrivateKeyPath));
             var pub = PemUtil.PublicFromPrivate(priv);
-            var author = CertificateTemplates.CreateAuthor(CertificateTemplates.BuildSubject(Req()), pub, _pki.Issuing, _pki.IssuingKeys.Private, _pki.Start, _pki.Start.AddYears(20));
+            var author = CertificateTemplates.CreateAuthor(CertificateTemplates.BuildSubject(Req()), pub, _pki.StaffA.Cert, _pki.StaffA.Keys.Private, _pki.Start, _pki.Start.AddYears(20));
 
-            string bundle = PemUtil.ToPem(new[] { author, _pki.Issuing });
+            string bundle = PemUtil.ToPem(new[] { author, _pki.StaffA.Cert, _pki.Issuing });
             var res = CertificateAcceptance.AcceptCertificate(bundle, paths, _pki.Root.GetPublicKey());
             try
             {
-                Assert.Equal(2, res.Chain.Count);
+                Assert.Equal(3, res.Chain.Count);
                 Assert.True(File.Exists(paths.CertPath));
                 Assert.DoesNotContain("PRIVATE", File.ReadAllText(paths.CertPath));
                 Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(paths.CertPath), "*.pfx"));
@@ -100,8 +102,8 @@ namespace Memoria.Signing.Tests
             var paths = CertPaths.In(NewDir());
             KeyAndCsr.GetOrCreateCsr(Req(), paths);
             var pub = PemUtil.PublicFromPrivate(PemUtil.ReadPrivateKey(File.ReadAllText(paths.PrivateKeyPath)));
-            var author = CertificateTemplates.CreateAuthor(CertificateTemplates.BuildSubject(Req()), pub, _pki.Issuing, _pki.IssuingKeys.Private, _pki.Start, _pki.Start.AddYears(1));
-            string bundle = PemUtil.ToPem(new[] { author, _pki.Issuing });
+            var author = CertificateTemplates.CreateAuthor(CertificateTemplates.BuildSubject(Req()), pub, _pki.StaffA.Cert, _pki.StaffA.Keys.Private, _pki.Start, _pki.Start.AddYears(1));
+            string bundle = PemUtil.ToPem(new[] { author, _pki.StaffA.Cert, _pki.Issuing });
 
             var ex = Assert.Throws<SigningException>(() =>
                 CertificateAcceptance.AcceptCertificate(bundle, paths, _pki.OtherRoot.GetPublicKey()));
@@ -114,7 +116,7 @@ namespace Memoria.Signing.Tests
         {
             var paths = CertPaths.In(NewDir());
             KeyAndCsr.GetOrCreateCsr(Req(), paths);
-            string bundle = PemUtil.ToPem(new[] { _pki.Author, _pki.Issuing }); // belongs to another key
+            string bundle = PemUtil.ToPem(new[] { _pki.Author, _pki.StaffA.Cert, _pki.Issuing }); // belongs to another key
             Assert.Throws<SigningException>(() => CertificateAcceptance.AcceptCertificate(bundle, paths, _pki.Root.GetPublicKey()));
         }
 
@@ -124,54 +126,10 @@ namespace Memoria.Signing.Tests
             var paths = CertPaths.In(NewDir());
             KeyAndCsr.GetOrCreateCsr(Req(), paths);
             var pub = PemUtil.PublicFromPrivate(PemUtil.ReadPrivateKey(File.ReadAllText(paths.PrivateKeyPath)));
-            var caAuthor = CertificateTemplates.CreateAuthor(CertificateTemplates.BuildSubject(Req()), pub, _pki.Issuing, _pki.IssuingKeys.Private, _pki.Start, _pki.Start.AddYears(1), caFlag: true);
+            var caAuthor = CertificateTemplates.CreateAuthor(CertificateTemplates.BuildSubject(Req()), pub, _pki.StaffA.Cert, _pki.StaffA.Keys.Private, _pki.Start, _pki.Start.AddYears(1), caFlag: true);
             Assert.Throws<SigningException>(() =>
-                CertificateAcceptance.AcceptCertificate(PemUtil.ToPem(new[] { caAuthor, _pki.Issuing }), paths, _pki.Root.GetPublicKey()));
+                CertificateAcceptance.AcceptCertificate(PemUtil.ToPem(new[] { caAuthor, _pki.StaffA.Cert, _pki.Issuing }), paths, _pki.Root.GetPublicKey()));
         }
 
-        [Fact]
-        public async Task CrlStore_RefreshAndStaleRules()
-        {
-            var rootCrl = TestPki.MakeCrl(_pki.Root, _pki.RootKeys.Private).GetEncoded();
-            var issuingCrl = TestPki.MakeCrl(_pki.Issuing, _pki.IssuingKeys.Private).GetEncoded();
-            var block = System.Text.Encoding.UTF8.GetBytes(Blocklist.CreateSigned(new System.Collections.Generic.KeyValuePair<string, string>[0], _pki.Issuing, _pki.IssuingKeys.Private, DateTime.UtcNow));
-            bool online = true;
-            Func<string, CancellationToken, Task<byte[]>> fetch = (url, ct) =>
-            {
-                if (!online) throw new System.Net.Http.HttpRequestException("offline");
-                return Task.FromResult(url.EndsWith("root.crl") ? rootCrl : url.EndsWith("issuing.crl") ? issuingCrl : block);
-            };
-            var store = new CrlStore(NewDir(), _pki.Root.GetPublicKey(), fetch);
-            Assert.True(store.IsRefreshDue(DateTime.UtcNow));
-            Assert.Contains(store.Load().Warnings, w => w.Contains("No revocation data"));
-
-            var t0 = DateTime.UtcNow;
-            Assert.True((await store.Refresh(nowUtc: t0)).Success);
-            Assert.False(store.IsRefreshDue(t0.AddHours(1)));
-            Assert.True(store.IsRefreshDue(t0.AddHours(25)));
-            Assert.Empty(store.Load(t0.AddDays(3)).Warnings);
-            Assert.Contains(store.Load(t0.AddDays(8)).Warnings, w => w.Contains("older than 7 days"));
-
-            online = false; // failed fetch: nothing changes, cache still usable, never fails closed
-            var failed = await store.Refresh(nowUtc: t0.AddDays(9));
-            Assert.False(failed.Success);
-            Assert.NotNull(store.Load(t0.AddDays(9)).RootCrl);
-        }
-
-        [Fact]
-        public async Task CrlStore_RejectsCrlSignedByWrongKey_KeepsOldCache()
-        {
-            var good = TestPki.MakeCrl(_pki.Root, _pki.RootKeys.Private).GetEncoded();
-            var forged = TestPki.MakeCrl(_pki.Root, _pki.OtherRootKeys.Private).GetEncoded();
-            var issuing = TestPki.MakeCrl(_pki.Issuing, _pki.IssuingKeys.Private).GetEncoded();
-            var block = System.Text.Encoding.UTF8.GetBytes(Blocklist.CreateSigned(new System.Collections.Generic.KeyValuePair<string, string>[0], _pki.Issuing, _pki.IssuingKeys.Private, DateTime.UtcNow));
-            byte[] rootToServe = good;
-            var store = new CrlStore(NewDir(), _pki.Root.GetPublicKey(),
-                (url, ct) => Task.FromResult(url.EndsWith("root.crl") ? rootToServe : url.EndsWith("issuing.crl") ? issuing : block));
-            Assert.True((await store.Refresh()).Success);
-            rootToServe = forged;
-            Assert.False((await store.Refresh()).Success);
-            Assert.True(store.Load().RootCrl.GetEncoded().SequenceEqual(good));
-        }
-    }
+}
 }

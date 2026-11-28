@@ -15,6 +15,8 @@ namespace Memoria.Signing
         public string Handle { get; set; }
         public string Organization { get; set; }
         public string Email { get; set; }
+        /// <summary>Opt-in: put the verified email address in the public certificate. Default false.</summary>
+        public bool EmailInCert { get; set; }
         public string NexusHandle { get; set; }
         public string GitHubHandle { get; set; }
         public string DiscordHandle { get; set; }
@@ -32,6 +34,13 @@ namespace Memoria.Signing
         public string ReviewReason { get; set; }
     }
 
+    public sealed class CliTokenResult
+    {
+        public string Token { get; set; }
+        public string Login { get; set; }
+        public bool Staff { get; set; }
+        public int ExpiresInSeconds { get; set; }
+    }
     /// <summary>
     /// HTTP client for the Memoria signing Worker (PoC-specific plumbing). The route shapes mirror
     /// handoff section 8; the server side is implemented in Memoria.Signing.Server.
@@ -54,7 +63,7 @@ namespace Memoria.Signing
         {
             var body = new Dictionary<string, object>
             {
-                { "csrPem", s.CsrPem }, { "handle", s.Handle }, { "org", s.Organization }, { "email", s.Email },
+                { "csrPem", s.CsrPem }, { "handle", s.Handle }, { "org", s.Organization }, { "email", s.Email }, { "emailInCert", s.EmailInCert },
                 { "nexus", s.NexusHandle }, { "github", s.GitHubHandle }, { "discord", s.DiscordHandle },
                 { "sourceSampleRef", s.SourceSampleRef }, { "turnstileToken", s.TurnstileToken }
             };
@@ -62,6 +71,30 @@ namespace Memoria.Signing
             return (string)resp["id"];
         }
 
+        /// <summary>POST /auth/cli/token: exchanges the one-time login code + PKCE verifier for a session token.</summary>
+        public async Task<CliTokenResult> RedeemCliCode(string code, string verifier, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await Post("auth/cli/token", new Dictionary<string, object> { { "code", code }, { "verifier", verifier } }, ct).ConfigureAwait(false);
+            return new CliTokenResult
+            {
+                Token = (string)r["token"], Login = (string)r["login"], Staff = r.ContainsKey("staff") && r["staff"] is bool b && b,
+                ExpiresInSeconds = r.ContainsKey("expiresInSeconds") ? Convert.ToInt32(r["expiresInSeconds"]) : 8 * 3600
+            };
+        }
+        /// <summary>
+        /// POST /developer/certificates/:serial/revoke: the signed-in developer revokes their OWN author certificate (permanent).
+        /// <paramref name="reasonCode"/> is keyCompromise (default), superseded or cessationOfOperation. Returns the reason code the server recorded.
+        /// </summary>
+        public async Task<string> RevokeOwnCertificate(string serial, string reasonCode = "keyCompromise", string note = null, CancellationToken ct = default(CancellationToken))
+        {
+            var body = new Dictionary<string, object> { { "reason", reasonCode } };
+            if (!string.IsNullOrEmpty(note)) body["note"] = note;
+            var r = await Post("developer/certificates/" + Uri.EscapeDataString(serial) + "/revoke", body, ct).ConfigureAwait(false);
+            return r.ContainsKey("reasonCode") ? r["reasonCode"] as string : reasonCode;
+        }
+
+        /// <summary>POST /auth/logout (best effort server-side session delete).</summary>
+        public async Task Logout(CancellationToken ct = default(CancellationToken)) => await Post("auth/logout", new Dictionary<string, object>(), ct).ConfigureAwait(false);
         /// <summary>POST /csr/:id/verify-email</summary>
         public async Task SubmitEmailCode(string id, string code, CancellationToken ct = default(CancellationToken))
         {
@@ -82,7 +115,7 @@ namespace Memoria.Signing
             };
         }
 
-        /// <summary>GET /csr/:id/certificate. Returns the PEM bundle (author certificate first, then the Issuing CA).</summary>
+        /// <summary>GET /csr/:id/certificate. Returns the PEM bundle (author certificate, Staff CA, Issuing CA).</summary>
         public Task<string> FetchCertificate(string id, CancellationToken ct = default(CancellationToken)) =>
             Get("csr/" + Uri.EscapeDataString(id) + "/certificate", ct);
 

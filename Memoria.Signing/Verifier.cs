@@ -109,45 +109,57 @@ namespace Memoria.Signing
 
             if (chain.SelfSigned)
             {
-                ChainValidator.CheckConstraints(chain, now);
+                ChainValidator.CheckConstraints(chain, now, options.RootCertificate);
                 if (chain.Failed) return Done(d, LoadVerdict.UntrustedLoadable, chain.Code, chain.Reason);
                 return options.DeveloperMode
                     ? Done(d, LoadVerdict.Trusted, DecisionCode.DevSigned, "Self-signed developer certificate accepted because DeveloperMode is enabled.")
                     : Done(d, LoadVerdict.UntrustedLoadable, DecisionCode.DevCertNotAllowed, "Self-signed developer certificate; DeveloperMode is disabled.");
             }
 
-            // --- Revocation: Root CRL covers the Issuing CA, Issuing CA CRL covers the Author cert ---
+            d.Chain.AddRange(ChainValidator.Describe(chain, options.RootCertificate));
+
+            // --- Revocation: Root CRL covers the Issuing CA, Issuing CA CRL covers the Staff CA, the Staff CA's own CRL covers the Author cert ---
             var crls = new List<X509Crl>();
             if (options.RootCrl != null) crls.Add(options.RootCrl);
             if (options.IssuingCrls != null) crls.AddRange(options.IssuingCrls);
+            if (options.StaffCrls != null) crls.AddRange(options.StaffCrls);
 
             for (int i = chain.Chain.Count - 1; i >= 0; i--)
             {
                 var cert = chain.Chain[i];
                 var issuerKey = i == chain.Chain.Count - 1 ? options.RootPublicKey : chain.Chain[i + 1].GetPublicKey();
                 string reason = CheckRevoked(cert, issuerKey, crls, d.Warnings, now);
-                if (reason != null)
-                    return Done(d, LoadVerdict.Refuse, i == 0 ? DecisionCode.CertRevoked : DecisionCode.IssuerRevoked, reason);
+                if (reason == null) continue;
+                if (i == 0) return Done(d, LoadVerdict.Refuse, DecisionCode.CertRevoked, reason);
+                if (i == 1 && chain.Chain.Count == 3)
+                {
+                    ChainValidator.StaffIdentity(cert, out var login, out var id);
+                    return Done(d, LoadVerdict.Refuse, DecisionCode.StaffCaRevoked,
+                        "The Staff CA that issued this certificate ('" + login + "', GitHub id " + (id ?? "unknown") + ") was revoked. " + reason);
+                }
+                return Done(d, LoadVerdict.Refuse, DecisionCode.IssuerRevoked, reason);
             }
 
-            ChainValidator.CheckConstraints(chain, now);
+            ChainValidator.CheckConstraints(chain, now, options.RootCertificate);
             if (chain.Failed) return Done(d, LoadVerdict.UntrustedLoadable, chain.Code, chain.Reason);
 
             return Done(d, LoadVerdict.Trusted, DecisionCode.Ok, "Signed by '" + leaf.SubjectDN + "', chain verified to the Memoria Root.");
         }
 
+        /// <summary>
+        /// Looks for a revocation entry for <paramref name="cert"/> in the CRLs issued under its issuer's name. CRLs are matched by issuer DN AND signature
+        /// (a Staff CA re-created for the same login has the same name but a different key), and a mismatching CRL is only reported when NO CRL for
+        /// that issuer verifies.
+        /// </summary>
         private static string CheckRevoked(X509Certificate cert, AsymmetricKeyParameter issuerKey, List<X509Crl> crls, List<string> warnings, DateTime now)
         {
-            bool haveCrl = false;
+            bool haveCandidate = false, haveValid = false;
             foreach (var crl in crls)
             {
                 if (!crl.IssuerDN.Equivalent(cert.IssuerDN)) continue;
-                if (!Crypto.TryVerify(crl, issuerKey))
-                {
-                    warnings.Add("Ignored a CRL for '" + cert.IssuerDN + "' whose signature does not verify.");
-                    continue;
-                }
-                haveCrl = true;
+                haveCandidate = true;
+                if (!Crypto.TryVerify(crl, issuerKey)) continue;
+                haveValid = true;
                 if (crl.NextUpdate.HasValue && crl.NextUpdate.Value < now)
                     warnings.Add("CRL for '" + cert.IssuerDN + "' is past its nextUpdate.");
                 var entry = crl.GetRevokedCertificate(cert.SerialNumber);
@@ -155,10 +167,10 @@ namespace Memoria.Signing
                     return "Certificate '" + cert.SubjectDN + "' (serial " + PemUtil.SerialHex(cert.SerialNumber) + ") was revoked on " +
                            entry.RevocationDate.ToString("u") + ". Reason: " + Crypto.RevocationReason(entry) + ".";
             }
-            if (!haveCrl) warnings.Add("No valid CRL available for issuer '" + cert.IssuerDN + "'; revocation not checked (never fail closed).");
+            if (haveCandidate && !haveValid) warnings.Add("Ignored a CRL for '" + cert.IssuerDN + "' whose signature does not verify.");
+            if (!haveValid) warnings.Add("No valid CRL available for issuer '" + cert.IssuerDN + "'; revocation not checked (never fail closed).");
             return null;
         }
-
         private static void ParseIndirectData(byte[] content, out string digestOid, out byte[] digest)
         {
             var seq = Asn1Sequence.GetInstance(Asn1Object.FromByteArray(content));

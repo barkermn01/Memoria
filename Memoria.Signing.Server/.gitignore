@@ -9,3 +9,21 @@ keys/
 !.dev.vars.example
 .wrangler/
 node_modules/
+
+# PRODUCTION private material must never be committed (key ceremony output, backups, release builds)
+pki/production/*.key*
+pki/production/*.key.pem
+pki/production/private/
+*.kek
+*.enc
+*.p12
+ceremony-*/
+dist/
+staff-ca-kek*
+
+# Deploy tooling state (non-secret, machine specific) and any encrypted Root key that ends up near the repo by mistake
+tools/.deploy-state.json
+*.key.enc
+*.key.enc.pem
+root*.key*
+memoria-secrets-*/

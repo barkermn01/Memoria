@@ -1,5 +1,5 @@
 {
-  // LOCAL DEVELOPMENT CONFIG ONLY. Never run `wrangler deploy` / `wrangler login` for the PoC.
+  // The top level is the LOCAL DEVELOPMENT config (wrangler dev only); the deployed config is env.production at the bottom.
   // The D1/KV ids below are placeholders that only mean something to `wrangler dev` (local simulators).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "memoria-signing",
@@ -7,12 +7,21 @@
   "compatibility_date": "2025-09-01",
   "compatibility_flags": ["nodejs_compat"],
 
-  // DEV_STUB is deliberately NOT here: it may only come from .dev.vars (not deployed), and the Worker
-  // additionally refuses to serve if DEV_STUB is set while ENVIRONMENT is not "development".
+  // DEV_STUB / E2E_STUB_EMAIL are deliberately NOT here: they are passed only by `wsl-dev.sh dev-e2e` for the automated
+  // E2E test, and the Worker refuses to serve if either is set while ENVIRONMENT is not "development".
   "vars": {
     "ENVIRONMENT": "development",
     "PUBLIC_BASE_URL": "http://localhost:8787",
-    "STAFF_GITHUB_LOGINS": "memoria-staff-dev"
+    // Roles (user / staff / admin) live in the database (developers.role), administered on /admin/users. This list only SEEDS admins that
+    // do not exist yet on their first sign-in; after that the database is authoritative. JSON array of positive NUMERIC GitHub user ids
+    // (https://api.github.com/users/<login> "id"). 37368 = barkermn01. Local second/third staffers come from the E2E stubs (devstub.ts).
+    "BOOTSTRAP_ADMIN_GITHUB_IDS": [37368],
+    // Base URL baked into AIA / CDP extensions (and used to route the PKI host). Production: http://pki.memoria.modcdn.win.
+    "PKI_BASE_URL": "http://localhost:8787",
+    // Turnstile site key (public). 1x00000000000000000000AA is Cloudflare's always-pass TEST key.
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    // Sender for verification/approval emails. In production its domain must be onboarded to Cloudflare Email Service.
+    "EMAIL_FROM": "Memoria Signing <noreply@example.com>"
   },
 
   "d1_databases": [
@@ -28,11 +37,55 @@
     { "binding": "KV", "id": "00000000000000000000000000000000" }
   ],
 
+  // Cloudflare Email Service. Simulated under local `wrangler dev` (logged + saved to files, never delivered). Do NOT set remote:true.
+  // API Worker only: the signing Worker has no email binding.
+  "send_email": [{ "name": "EMAIL" }],
+  // Source samples uploaded with certificate requests (staff-only download). API Worker only; simulated locally by wrangler (never remote).
+  "r2_buckets": [{ "binding": "SAMPLES", "bucket_name": "memoria-signing-samples" }],
   // Signing is done by a SEPARATE internal Worker (signing-worker/, owns the container and the Issuing CA key).
   // This API Worker has no key binding and no container; it only calls the signer through this service binding.
   "services": [
     { "binding": "SIGNER", "service": "memoria-signing-ca" }
   ],
-  // Bundle the public PKI documents (PEM) as text modules.
-  "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }]
+  // Bundle the public PKI documents (PEM) as text modules. Source imports "memoria-pki"; production deploys override it with --alias (see env.production).
+  "alias": { "memoria-pki": "./pki/test-pki.ts" },
+  "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }],
+
+  // PRODUCTION (deployed by the user with tools\deploy.ps1; never by an agent). Bindings, vars and alias are NOT inherited by
+  // an environment, so everything the Worker needs is repeated here. REPLACE_* markers are filled in by tools\deploy-setup.ps1
+  // (D1/KV ids, Turnstile site key) and tools\deploy.ps1 (PUBLIC_BASE_URL via --var). DEV_STUB / E2E_STUB_EMAIL must never appear here.
+  "env": {
+    "production": {
+      // Explicit name: otherwise wrangler appends "-production" and the signing Worker's service binding below would not match.
+      "name": "memoria-signing",
+      "workers_dev": true,
+      "preview_urls": false,
+      // PKI hostname: AIA / CDP URLs baked into every certificate. Served over plain http (see docs/mod-signing-deploy.md).
+      "routes": [{ "pattern": "pki.memoria.modcdn.win", "custom_domain": true }],
+      "vars": {
+        "ENVIRONMENT": "production",
+        "PUBLIC_BASE_URL": "REPLACE_PUBLIC_BASE_URL",
+        "PKI_BASE_URL": "http://pki.memoria.modcdn.win",
+        "BOOTSTRAP_ADMIN_GITHUB_IDS": [37368],
+        "TURNSTILE_SITE_KEY": "REPLACE_TURNSTILE_SITE_KEY",
+        "EMAIL_FROM": "Memoria Signing <noreply@memoria.modcdn.win>"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "memoria-signing",
+          "database_id": "REPLACE_D1_ID",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "kv_namespaces": [{ "binding": "KV", "id": "REPLACE_KV_ID" }],
+      "r2_buckets": [{ "binding": "SAMPLES", "bucket_name": "memoria-signing-samples" }],
+      "send_email": [{ "name": "EMAIL" }],
+      "services": [{ "binding": "SIGNER", "service": "memoria-signing-ca" }],
+      // NOTE: wrangler rejects `alias` inside an environment. The production PKI documents are selected with
+      // `--alias memoria-pki:./pki/production/production-pki.ts` by tools\deploy.ps1; a deploy without it bundles the TEST PKI and the Worker then
+      // refuses to serve (assertPkiMatchesEnvironment in src/devstub.ts).
+      "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }]
+    }
+  }
 }

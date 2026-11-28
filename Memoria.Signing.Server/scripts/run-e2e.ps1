@@ -18,29 +18,31 @@ try {
   if (-not $NoStart) {
     wsl -d $Distro -- bash $script install | Out-Host
     wsl -d $Distro -- bash $script migrate | Out-Host
-    $proc = Start-Process wsl -ArgumentList @('-d', $Distro, '--', 'bash', $script, 'dev') -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $proc = Start-Process wsl -ArgumentList @('-d', $Distro, '--', 'bash', $script, 'dev-e2e') -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
   }
   $deadline = (Get-Date).AddSeconds($TimeoutSec)
   while ($true) {
-    try { if ((Invoke-WebRequest "$base/crl/root.crl" -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { break } } catch { }
+    try { if ((Invoke-WebRequest "$base/crl/index.json" -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { break } } catch { }
     if ((Get-Date) -gt $deadline) { throw "wrangler dev did not become ready within $TimeoutSec s (log: $log)" }
     Start-Sleep -Seconds 3
   }
   Write-Host 'wrangler dev is up'
   $env:MEMORIA_SIGNING_E2E = '1'
   $env:MEMORIA_SIGNING_URL = $base
+  # The self-revocation scenario drives the real CLI (revoke, csr --new-key).
+  dotnet build (Join-Path $repo 'Memoria.Signing.Cli\Memoria.Signing.Cli.csproj') --nologo -v q | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw 'building Memoria.Signing.Cli failed' }
+  $env:MEMORIA_SIGNING_CLI = Join-Path $repo 'Memoria.Signing.Cli\bin\Debug\net48\Memoria.Signing.Cli.exe'
   dotnet test (Join-Path $repo 'Memoria.Signing.sln') --filter 'Category=E2E' --logger 'console;verbosity=normal'
   $code = $LASTEXITCODE
 }
 finally {
-  Remove-Item Env:\MEMORIA_SIGNING_E2E, Env:\MEMORIA_SIGNING_URL -ErrorAction SilentlyContinue
+  Remove-Item Env:\MEMORIA_SIGNING_E2E, Env:\MEMORIA_SIGNING_URL, Env:\MEMORIA_SIGNING_CLI -ErrorAction SilentlyContinue
   if ($proc) {
     # Stop wrangler inside WSL, then the wrapper process.
-    wsl -d $Distro -- bash -c "pkill -f 'wrangler dev' ; pkill -f workerd" 2>$null | Out-Null
+    # Stop wrangler inside WSL and delete the WSL copy's local D1/KV state (test requests, certs, revocations).
+    wsl -d $Distro -- bash $script reset 2>$null | Out-Null
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 3
-    # Local D1/KV simulator state of the WSL-native copy (test requests, certs, revocations).
-    wsl -d $Distro -- bash -c 'rm -rf "$(getent passwd "$(id -un)" | cut -d: -f6)/memoria-signing-poc/.wrangler"' 2>$null | Out-Null
     docker ps -q --filter 'ancestor=memoria-signing:local' | ForEach-Object { docker rm -f $_ } | Out-Null
   }
   Remove-Item $log, "$log.err" -ErrorAction SilentlyContinue

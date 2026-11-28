@@ -1,5 +1,5 @@
 {
-  // LOCAL DEVELOPMENT CONFIG ONLY. Never run `wrangler deploy` / `wrangler login` for the PoC.
+  // The top level is the LOCAL DEVELOPMENT config (wrangler dev only); the deployed config is env.production at the bottom.
   // Internal signing Worker: the ONLY config that holds ISSUING_CA_KEY_B64 (secret, from signing-worker/.dev.vars).
   // Not publicly reachable: no routes, no custom domain, workers.dev subdomain and preview URLs disabled.
   // It is reached only through the API Worker's service binding "SIGNER".
@@ -10,6 +10,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  // Base URL baked into AIA / CDP extensions of every certificate (the container reads it at start).
+  "vars": { "PKI_BASE_URL": "http://localhost:8787" },
   "containers": [
     {
       "class_name": "SigningContainer",
@@ -23,6 +25,36 @@
   "exports": {
     "SigningContainer": { "type": "durable-object", "storage": "sqlite" }
   },
-  // Bundle the public PKI documents (PEM) as text modules.
-  "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }]
+  // Bundle the public PKI documents (PEM) as text modules. Source imports "memoria-pki"; production deploys override it with --alias (see env.production).
+  "alias": { "memoria-pki": "../pki/test-pki.ts" },
+  // (text-module rule below)
+  "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }],
+
+  // PRODUCTION (deployed by the user with tools\deploy.ps1; never by an agent). Still NOT publicly reachable: no routes,
+  // workers_dev=false, preview_urls=false. Secrets ISSUING_CA_KEY_B64 and STAFF_CA_KEK_B64 are uploaded by deploy.ps1 from the
+  // key-ceremony output (never in this file). Environments do not inherit bindings or vars, so they are repeated.
+  "env": {
+    "production": {
+      "name": "memoria-signing-ca",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": { "ENVIRONMENT": "production", "PKI_BASE_URL": "http://pki.memoria.modcdn.win" },
+      "containers": [
+        {
+          "class_name": "SigningContainer",
+          "scheduling_policy": "durable_object",
+          "images": { "base": { "dockerfile": "../container/Dockerfile" } }
+        }
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "SIGNING", "class_name": "SigningContainer" }]
+      },
+      "exports": {
+        "SigningContainer": { "type": "durable-object", "storage": "sqlite" }
+      },
+      // `alias` is not allowed inside an environment: tools\deploy.ps1 passes --alias memoria-pki:./pki/production/production-pki.ts. Without it the
+      // TEST PKI is bundled and this Worker refuses to start the container (pkiKind check in src/container.ts).
+      "rules": [{ "type": "Text", "globs": ["**/*.pem"], "fallthrough": true }]
+    }
+  }
 }

@@ -9,7 +9,9 @@
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx",
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "signing-worker/src/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "signing-worker/src/**/*.ts"]
 }

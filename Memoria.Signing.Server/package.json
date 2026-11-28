@@ -2,12 +2,16 @@
   "name": "memoria-signing-server",
   "version": "0.0.1",
   "private": true,
-  "description": "Memoria mod-signing PoC: Cloudflare Worker + signing Container (local only)",
+  "description": "Memoria mod-signing PoC: Cloudflare Worker + signing Container (local dev and production deploy)",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "check:isolation": "node scripts/check-key-isolation.mjs",
-    "test": "npm run check:isolation && npm run typecheck",
+    "test:signing-worker": "node --disable-warning=ExperimentalWarning scripts/test-signing-worker.mjs",
+    "test:pki-roles": "node --disable-warning=ExperimentalWarning scripts/test-pki-roles.mjs",
+    "test:admin-ui": "node --disable-warning=ExperimentalWarning scripts/test-admin-ui.mjs",
+    "test:web-ui": "node --disable-warning=ExperimentalWarning scripts/test-web-ui.mjs",
+    "test": "npm run check:isolation && npm run typecheck && npm run test:signing-worker && npm run test:admin-ui && npm run test:web-ui && npm run test:pki-roles",
     "dev": "wrangler dev -c wrangler.jsonc -c signing-worker/wrangler.jsonc",
     "migrate:local": "wrangler d1 migrations apply memoria-signing --local",
     "image": "docker build -t memoria-signing:local container",
@@ -15,7 +19,12 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261127.1",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
     "typescript": "5.9.3",
     "wrangler": "4.169.0"
+  },
+  "dependencies": {
+    "hono": "4.13.23"
   }
 }

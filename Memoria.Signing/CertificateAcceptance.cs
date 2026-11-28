@@ -18,11 +18,21 @@ namespace Memoria.Signing
     public static class CertificateAcceptance
     {
         /// <summary>
-        /// Verifies the certificate bundle returned by the server (author cert first, then Issuing CA)
-        /// resolves to the embedded Root, that it matches the local private key, then installs it.
+        /// Verifies the certificate bundle returned by the server (author cert, Staff CA, Issuing CA) forms the exact 4-tier chain
+        /// Author -> Staff CA -> Issuing CA -> the embedded Root (CA flags, path lengths, key usage and validity enforced at every tier), that it matches the local private key, then installs it.
         /// Installation = non-exportable import into CurrentUser\My and a public-only cert.crt chain file.
         /// A .pfx is never produced. Throws <see cref="SigningException"/> on any failure; nothing is installed then.
         /// </summary>
+        /// <summary>Same as <see cref="AcceptCertificate"/> but reads the PEM bundle from a downloaded file (`accept --file`).</summary>
+        public static AcceptResult AcceptCertificateFile(string bundlePath, CertPaths paths, AsymmetricKeyParameter rootPublicKey,
+            DateTime? now = null, bool install = true)
+        {
+            if (string.IsNullOrWhiteSpace(bundlePath) || !File.Exists(bundlePath)) throw new SigningException("Certificate file not found: " + bundlePath);
+            string pem = File.ReadAllText(bundlePath);
+            if (pem.Contains("PRIVATE KEY")) throw new SigningException("That file contains a private key, not a certificate bundle. Download the certificate from the request page.");
+            return AcceptCertificate(pem, paths, rootPublicKey, now, install);
+        }
+
         public static AcceptResult AcceptCertificate(string certificateBundlePem, CertPaths paths, AsymmetricKeyParameter rootPublicKey,
             DateTime? now = null, bool install = true)
         {

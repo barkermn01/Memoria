@@ -5,6 +5,7 @@ export { SigningContainer } from "./container";
 /** The only operations this Worker serves. Anything else is rejected. */
 const OPERATIONS = new Set([
   "/internal/validate-csr",
+  "/internal/create-staff-ca",
   "/internal/sign-csr",
   "/internal/generate-crl",
   "/internal/sign-blob",

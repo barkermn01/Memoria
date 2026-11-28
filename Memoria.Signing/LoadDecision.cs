@@ -32,7 +32,24 @@ namespace Memoria.Signing
         SignatureInvalid,
         CertRevoked,
         IssuerRevoked,
-        DllBlocklisted
+        DllBlocklisted,
+        /// <summary>The Staff CA that issued the author certificate was revoked (abuse): every author under it is refused.</summary>
+        StaffCaRevoked
+    }
+
+    /// <summary>One certificate of the verified chain, for display (`verify` prints Author &lt;- Staff CA &lt;- Issuing CA &lt;- Root).</summary>
+    public sealed class ChainLink
+    {
+        /// <summary>Author | Staff CA | Issuing CA | Root</summary>
+        public string Role { get; set; }
+        public string Subject { get; set; }
+        /// <summary>Staff CA only: the login in the CN (display only).</summary>
+        public string StaffLogin { get; set; }
+        /// <summary>Staff CA only: the numeric GitHub id from the signed attribute (the identity).</summary>
+        public string StaffGitHubId { get; set; }
+
+        public override string ToString() =>
+            Role + " '" + Subject + "'" + (StaffGitHubId != null ? " (" + StaffLogin + ", GitHub id " + StaffGitHubId + ")" : "");
     }
 
     public sealed class LoadDecision
@@ -43,6 +60,8 @@ namespace Memoria.Signing
         public string Reason { get; set; }
         public string SignerSubject { get; set; }
         public string AuthenticodeSha256 { get; set; }
+        /// <summary>The chain that was built (Author first, Root last) when the signature chained to the embedded Root; empty otherwise.</summary>
+        public List<ChainLink> Chain { get; } = new List<ChainLink>();
         public List<string> Warnings { get; } = new List<string>();
 
         public override string ToString() => $"{Verdict}/{Code}: {Reason}";
@@ -52,10 +71,14 @@ namespace Memoria.Signing
     {
         /// <summary>Embedded Root public key (trust anchor). Required.</summary>
         public AsymmetricKeyParameter RootPublicKey { get; set; }
+        /// <summary>Optional: the embedded Root certificate itself. When given it must be CA:true with pathLen &gt;= 2, and its subject is shown in the chain.</summary>
+        public X509Certificate RootCertificate { get; set; }
         /// <summary>CRL issued by the Root (revoked Issuing CAs). Optional.</summary>
         public X509Crl RootCrl { get; set; }
-        /// <summary>CRLs issued by Issuing CAs (revoked Author certs). Optional.</summary>
+        /// <summary>CRLs issued by Issuing CAs (revoked STAFF CAs). Optional.</summary>
         public IList<X509Crl> IssuingCrls { get; set; } = new List<X509Crl>();
+        /// <summary>CRLs issued by staff CAs (revoked Author certs), one per staff CA. Optional.</summary>
+        public IList<X509Crl> StaffCrls { get; set; } = new List<X509Crl>();
         /// <summary>Already signature-verified DLL hash blocklist. Optional.</summary>
         public Blocklist Blocklist { get; set; }
         /// <summary>Extra intermediates when the signature does not embed the full chain.</summary>

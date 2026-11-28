@@ -19,7 +19,7 @@ namespace Memoria.Signing.Tests
         {
             _pki = pki;
             _plain = pki.BuildDll();
-            _signed = pki.SignCopy(_plain, pki.Author, pki.AuthorKeys.Private, pki.Issuing);
+            _signed = pki.SignFull(_plain, pki.Author, pki.AuthorKeys.Private);
         }
 
         private static KeyValuePair<BigInteger, int> Rev(Org.BouncyCastle.X509.X509Certificate c, int reason) =>
@@ -31,7 +31,7 @@ namespace Memoria.Signing.Tests
             var d = Verifier.VerifyDll(_signed, _pki.Options());
             Assert.True(d.Verdict == LoadVerdict.Trusted, d.ToString());
             Assert.Equal(DecisionCode.Ok, d.Code);
-            Assert.Contains("Test Author", d.SignerSubject);
+            Assert.Contains("Memoria Developer Certificate for Test Author", d.SignerSubject);
         }
 
         [Fact]
@@ -40,7 +40,10 @@ namespace Memoria.Signing.Tests
             var o = _pki.Options();
             o.RootCrl = TestPki.MakeCrl(_pki.Root, _pki.RootKeys.Private);
             o.IssuingCrls.Add(TestPki.MakeCrl(_pki.Issuing, _pki.IssuingKeys.Private));
-            Assert.Equal(LoadVerdict.Trusted, Verifier.VerifyDll(_signed, o).Verdict);
+            o.StaffCrls.Add(TestPki.MakeCrl(_pki.StaffA.Cert, _pki.StaffA.Keys.Private));
+            var d = Verifier.VerifyDll(_signed, o);
+            Assert.Equal(LoadVerdict.Trusted, d.Verdict);
+            Assert.Empty(d.Warnings);
         }
 
         [Fact]
@@ -78,7 +81,8 @@ namespace Memoria.Signing.Tests
         {
             var o = _pki.Options();
             o.RootCrl = TestPki.MakeCrl(_pki.Root, _pki.RootKeys.Private);
-            o.IssuingCrls.Add(TestPki.MakeCrl(_pki.Issuing, _pki.IssuingKeys.Private, Rev(_pki.Author, 1)));
+            o.IssuingCrls.Add(TestPki.MakeCrl(_pki.Issuing, _pki.IssuingKeys.Private));
+            o.StaffCrls.Add(TestPki.MakeCrl(_pki.StaffA.Cert, _pki.StaffA.Keys.Private, Rev(_pki.Author, 1)));
             var d = Verifier.VerifyDll(_signed, o);
             Assert.Equal(LoadVerdict.Refuse, d.Verdict);
             Assert.Equal(DecisionCode.CertRevoked, d.Code);
@@ -100,8 +104,8 @@ namespace Memoria.Signing.Tests
         public void CrlWithBadSignature_IsIgnoredNotTrustedForRevocation()
         {
             var o = _pki.Options();
-            // CRL claiming to be from the Issuing CA but signed by someone else must not revoke anything.
-            o.IssuingCrls.Add(TestPki.MakeCrl(_pki.Issuing, _pki.AuthorKeys.Private, Rev(_pki.Author, 1)));
+            // CRL claiming to be from the Staff CA but signed by someone else must not revoke anything.
+            o.StaffCrls.Add(TestPki.MakeCrl(_pki.StaffA.Cert, _pki.AuthorKeys.Private, Rev(_pki.Author, 1)));
             var d = Verifier.VerifyDll(_signed, o);
             Assert.Equal(LoadVerdict.Trusted, d.Verdict);
             Assert.Contains(d.Warnings, w => w.Contains("signature does not verify"));
@@ -195,7 +199,7 @@ namespace Memoria.Signing.Tests
         public void RevokedCertStillRefusedWhenAlsoExpired()
         {
             var o = _pki.Options(); o.Now = DateTime.UtcNow.AddYears(2);
-            o.IssuingCrls.Add(TestPki.MakeCrl(_pki.Issuing, _pki.IssuingKeys.Private, Rev(_pki.Author, 1)));
+            o.StaffCrls.Add(TestPki.MakeCrl(_pki.StaffA.Cert, _pki.StaffA.Keys.Private, Rev(_pki.Author, 1)));
             Assert.Equal(LoadVerdict.Refuse, Verifier.VerifyDll(_signed, o).Verdict);
         }
 
@@ -204,26 +208,25 @@ namespace Memoria.Signing.Tests
         {
             var keys = CertificateTemplates.GenerateKeyPair();
             var evil = _pki.MakeAuthor("Evil CA Author", keys, caFlag: true);
-            string signed = _pki.SignCopy(_pki.BuildDll(), evil, keys.Private, _pki.Issuing);
+            string signed = _pki.SignFull(_pki.BuildDll(), evil, keys.Private);
             var d = Verifier.VerifyDll(signed, _pki.Options());
             Assert.Equal(LoadVerdict.UntrustedLoadable, d.Verdict);
             Assert.Equal(DecisionCode.BadCaConstraint, d.Code);
         }
 
         [Fact]
-        public void IssuingCertWithoutCaFlag_IsRejected()
+        public void StaffCertWithoutCaFlag_IsRejected()
         {
-            // An "Issuing CA" that is really a leaf (CA:false) must not be able to vouch for others.
+            // A "Staff CA" that is really a leaf (CA:false) must not be able to vouch for others.
             var fakeKeys = CertificateTemplates.GenerateKeyPair();
-            var fake = CertificateTemplates.CreateAuthor(CertificateTemplates.SimpleName("Fake Issuer"), fakeKeys.Public, _pki.Root, _pki.RootKeys.Private, _pki.Start, _pki.Start.AddYears(5));
+            var fake = CertificateTemplates.CreateAuthor(CertificateTemplates.StaffCaSubject("fake", "9"), fakeKeys.Public, _pki.Issuing, _pki.IssuingKeys.Private, _pki.Start, _pki.Start.AddYears(5));
             var authKeys = CertificateTemplates.GenerateKeyPair();
             var author = CertificateTemplates.CreateAuthor(CertificateTemplates.SimpleName("Under Fake"), authKeys.Public, fake, fakeKeys.Private, _pki.Start, _pki.Start.AddYears(1));
-            string signed = _pki.SignCopy(_pki.BuildDll(), author, authKeys.Private, fake);
+            string signed = _pki.SignCopy(_pki.BuildDll(), author, authKeys.Private, fake, _pki.Issuing);
             var d = Verifier.VerifyDll(signed, _pki.Options());
             Assert.Equal(LoadVerdict.UntrustedLoadable, d.Verdict);
             Assert.Equal(DecisionCode.BadCaConstraint, d.Code);
         }
-
         [Fact]
         public void AuthorIssuedDirectlyByRoot_IsRejected()
         {
@@ -241,7 +244,7 @@ namespace Memoria.Signing.Tests
             string signed = _pki.SignCopy(_pki.BuildDll(), _pki.Author, _pki.AuthorKeys.Private /* no chain embedded */);
             var bare = Verifier.VerifyDll(signed, _pki.Options());
             Assert.Equal(LoadVerdict.UntrustedLoadable, bare.Verdict);
-            var o = _pki.Options(); o.Intermediates.Add(_pki.Issuing);
+            var o = _pki.Options(); o.Intermediates.Add(_pki.StaffA.Cert); o.Intermediates.Add(_pki.Issuing);
             Assert.Equal(LoadVerdict.Trusted, Verifier.VerifyDll(signed, o).Verdict);
         }
 

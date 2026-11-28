@@ -1,18 +1,10 @@
 # Copy to .dev.vars (gitignored). The Issuing CA key is NOT here: it lives only in signing-worker/.dev.vars.
-
-
-# --- STUB: dev-only switch. Enables /auth/dev-login (GitHub OAuth bypass) and the stub email sender
-# --- (/dev/last-email). The Worker refuses to serve any request if this is set while ENVIRONMENT != "development".
-DEV_STUB=1
-
 # --- Turnstile: Cloudflare's documented TEST secret (always passes). Site key test value: 1x00000000000000000000AA
 # --- Use 2x0000000000000000000000000000000AA to test the always-fail case.
 TURNSTILE_SECRET=1x0000000000000000000000000000000AA
-
-# --- Real GitHub OAuth (leave empty to use only the dev bypass locally)
+# --- REQUIRED: real GitHub login. Create a GitHub App (Settings > Developer settings > GitHub Apps) with callback URL
+# --- http://localhost:8787/auth/github/callback, then paste its Client ID and a generated Client secret. Never commit them.
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
-
-# --- Real Resend email (unused while DEV_STUB=1)
-RESEND_API_KEY=
-EMAIL_FROM=Memoria Signing <signing@example.invalid>
+# --- Do NOT set DEV_STUB / E2E_STUB_EMAIL here: the automated E2E test gets them from `wsl-dev.sh dev-e2e`.
+# --- Email uses the Cloudflare Email Service `send_email` binding (simulated locally); EMAIL_FROM is in wrangler.jsonc vars.

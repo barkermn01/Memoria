@@ -16,8 +16,10 @@ async function call<T>(env: Env, path: string, body: unknown): Promise<T> {
 }
 
 export interface SubjectFields {
-  cn: string;
+  /** The developer's public pseudonym. The container builds CN = "Memoria Developer Certificate for <handle>" (max 30 chars). */
+  handle: string;
   org?: string;
+  /** Present ONLY when the developer opted in to having their email in the (public) certificate. */
   email?: string;
   nexus?: string;
   github?: string;
@@ -27,8 +29,15 @@ export interface SubjectFields {
 export const validateCsr = (env: Env, csrPem: string) =>
   call<{ publicKeyPem: string }>(env, "/internal/validate-csr", { csrPem });
 
-export const signCsr = (env: Env, csrPem: string, subject: SubjectFields) =>
-  call<{ serial: string; certPem: string; notBefore: string; notAfter: string; publicKeyPem: string }>(env, "/internal/sign-csr", { csrPem, subject });
+export interface IssuedCert { serial: string; certPem: string; notBefore: string; notAfter: string; publicKeyPem: string }
+
+/** Creates a staff CA under the Issuing CA. Its private key is generated and sealed on the signing side and never returned here. */
+export const createStaffCa = (env: Env, githubId: string, login: string) =>
+  call<IssuedCert>(env, "/internal/create-staff-ca", { githubId, login });
+
+/** Signs an author certificate with the staff CA identified by `staffCaSerial` (the signing side loads that CA's key itself). */
+export const signCsr = (env: Env, csrPem: string, subject: SubjectFields, staffCaSerial: string) =>
+  call<IssuedCert>(env, "/internal/sign-csr", { csrPem, subject, staffCaSerial });
 
 export interface CrlEntry {
   serial: string;
@@ -36,9 +45,9 @@ export interface CrlEntry {
   reason: string;
 }
 
-export const generateCrl = (env: Env, revoked: CrlEntry[], crlNumber: number, days: number) =>
-  call<{ crlPem: string }>(env, "/internal/generate-crl", { revoked, crlNumber, days });
-
+/** issuer "issuing": the Issuing CA CRL (revoked staff CAs). issuer "staff": that staff CA's CRL (revoked authors). */
+export const generateCrl = (env: Env, issuer: "issuing" | "staff", staffCaSerial: string | null, revoked: CrlEntry[], crlNumber: number, days: number) =>
+  call<{ crlPem: string }>(env, "/internal/generate-crl", { issuer, ...(staffCaSerial ? { staffCaSerial } : {}), revoked, crlNumber, days });
 export const signBlob = (env: Env, data: string) =>
   call<{ signatureB64: string }>(env, "/internal/sign-blob", { dataB64: utf8ToBase64(data) });
 

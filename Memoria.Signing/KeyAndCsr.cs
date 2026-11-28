@@ -17,6 +17,8 @@ namespace Memoria.Signing
         /// <summary>Public handle (CN). NOT a legal name; pseudonymity is allowed.</summary>
         public string Handle { get; set; }
         public string Email { get; set; }
+        /// <summary>Opt-in: put the (verified) email address in the PUBLIC certificate subject. Default false.</summary>
+        public bool EmailInCert { get; set; }
         public string Organization { get; set; }
         public string NexusHandle { get; set; }
         public string GitHubHandle { get; set; }
@@ -42,6 +44,10 @@ namespace Memoria.Signing
     {
         public string CsrPem { get; set; }
         public bool KeyWasCreated { get; set; }
+        /// <summary>True when --new-key destroyed an existing key first (see <see cref="KeyAndCsr.RotateKey"/>).</summary>
+        public bool OldKeyDestroyed { get; set; }
+        /// <summary>CurrentUser\My thumbprints of the old certificate(s) that were removed together with the old key.</summary>
+        public List<string> RemovedThumbprints { get; } = new List<string>();
         public string PrivateKeyPath { get; set; }
         public List<string> Warnings { get; } = new List<string>();
     }
@@ -59,10 +65,17 @@ namespace Memoria.Signing
         /// Returns a PKCS#10 CSR for the local key, creating the ECDSA P-256 key on first use.
         /// The private key never leaves the machine; only the CSR (public key) is sent to the server.
         /// </summary>
-        public static CsrResult GetOrCreateCsr(CsrRequest request, CertPaths paths = null)
+        /// <param name="newKey">Rotate: destroy the existing key (and its certificate) first and create a fresh one. No copy of the old key is kept.</param>
+        public static CsrResult GetOrCreateCsr(CsrRequest request, CertPaths paths = null, bool newKey = false)
         {
             paths = paths ?? CertPaths.Default();
             var result = new CsrResult { PrivateKeyPath = paths.PrivateKeyPath };
+            if (newKey)
+            {
+                var rotated = RotateKey(paths);
+                result.OldKeyDestroyed = rotated.HadKey;
+                result.RemovedThumbprints.AddRange(rotated.RemovedThumbprints);
+            }
 
             AsymmetricKeyParameter priv, pub;
             if (File.Exists(paths.PrivateKeyPath))
@@ -86,6 +99,47 @@ namespace Memoria.Signing
                 CertificateTemplates.BuildSubject(request), pub, null);
             result.CsrPem = PemUtil.Write(new PemObject("CERTIFICATE REQUEST", csr.GetEncoded()));
             return result;
+        }
+
+        public sealed class RotateResult
+        {
+            public bool HadKey { get; set; }
+            public List<string> RemovedThumbprints { get; } = new List<string>();
+        }
+
+        /// <summary>
+        /// `csr --new-key`: destroys the local key so a compromised key can never be used again. The private key file is overwritten with zeros and
+        /// deleted (no backup, no copy), the old CSR and cert.crt are deleted, and the old certificate(s) are removed from CurrentUser\My together
+        /// with their persisted key container. The next <see cref="GetOrCreateCsr"/> creates a fresh key.
+        /// </summary>
+        public static RotateResult RotateKey(CertPaths paths)
+        {
+            var res = new RotateResult();
+            string dir = Path.GetDirectoryName(Path.GetFullPath(paths.PrivateKeyPath));
+            if (File.Exists(paths.CertPath))
+            {
+                foreach (var c in PemUtil.ReadCertificates(File.ReadAllText(paths.CertPath)))
+                {
+                    string thumb = new System.Security.Cryptography.X509Certificates.X509Certificate2(c.GetEncoded()).Thumbprint;
+                    if (CertStoreInstaller.Remove(thumb)) res.RemovedThumbprints.Add(thumb);
+                }
+                File.Delete(paths.CertPath);
+            }
+            if (File.Exists(paths.PrivateKeyPath))
+            {
+                res.HadKey = true;
+                long len = new FileInfo(paths.PrivateKeyPath).Length;
+                using (var fs = new FileStream(paths.PrivateKeyPath, FileMode.Open, FileAccess.Write, FileShare.None))
+                {
+                    var zeros = new byte[Math.Max(1, (int)Math.Min(len, 64 * 1024))];
+                    for (long written = 0; written < len; written += zeros.Length) fs.Write(zeros, 0, (int)Math.Min(zeros.Length, len - written));
+                    fs.Flush(true);
+                }
+                File.Delete(paths.PrivateKeyPath);
+            }
+            string oldCsr = Path.Combine(dir, "memoria.csr.pem");
+            if (File.Exists(oldCsr)) File.Delete(oldCsr);
+            return res;
         }
 
         /// <summary>

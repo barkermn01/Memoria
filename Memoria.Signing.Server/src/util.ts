@@ -29,6 +29,11 @@ export async function sha256Hex(s: string): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
 }
 
+/** base64url (no padding) of SHA-256(s): the PKCE S256 transform. */
+export async function sha256Base64Url(s: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 export function timingSafeEqual(a: string, b: string): boolean {
   const ea = new TextEncoder().encode(a);
   const eb = new TextEncoder().encode(b);
@@ -38,10 +43,30 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export function escapeHtml(s: unknown): string {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
+export const wantsHtml = (req: Request) => (req.headers.get("accept") ?? "").includes("text/html");
+export const isFormPost = (req: Request) => (req.headers.get("content-type") ?? "").includes("application/x-www-form-urlencoded");
 
+/** Post-redirect targets from forms: only same-site admin/developer paths (no scheme, no //host). */
+const NEXT_RE = /^\/(admin|developer)(\/[A-Za-z0-9\/_?=&.%-]*)?$/;
+export const safeNext = (v: unknown, fallback: string): string => (typeof v === "string" && NEXT_RE.test(v) && !v.includes("//") ? v : fallback);
+
+// ---- flash messages: a short-lived cookie read (and cleared) by the next rendered page -------------------------------------------
+export const FLASH_COOKIE = "memoria_flash";
+export type FlashKind = "success" | "error" | "info";
+export interface Flash { kind: FlashKind; message: string }
+export function flashCookie(kind: FlashKind, message: string): string {
+  return `${FLASH_COOKIE}=${kind}.${encodeURIComponent(message.slice(0, 300))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=60`;
+}
+export const clearFlashCookie = () => `${FLASH_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+export function readFlash(req: Request): Flash | null {
+  const m = new RegExp(`(?:^|;\\s*)${FLASH_COOKIE}=(success|error|info)\\.([^;]*)`).exec(req.headers.get("cookie") ?? "");
+  if (!m) return null;
+  try {
+    return { kind: m[1] as FlashKind, message: decodeURIComponent(m[2]).slice(0, 300) };
+  } catch {
+    return null;
+  }
+}
 /** Reads a JSON or form-encoded body into a plain string map. */
 export async function readBody(req: Request): Promise<Record<string, any>> {
   const ct = req.headers.get("content-type") ?? "";
