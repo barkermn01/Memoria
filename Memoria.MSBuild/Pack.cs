@@ -1,4 +1,4 @@
-﻿//#define NEEDS_SIGNING
+﻿#define NEEDS_SIGNING
 
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
@@ -50,7 +50,52 @@ namespace Memoria.MSBuild
         }
         private List<PackFileOperationArgs> packFileOperations = new List<PackFileOperationArgs>();
 
-        private const string SignatureThumbprint = "316b51aca09ee3b93d0b9a75a48ecee278491ce2";
+        private const string SignatureThumbprint = "6a4b8703f734159aab70a7fccd38cd2575bb81bf";
+
+        // Third-party files signed through a Windows security catalog rather than an embedded signature.
+        // HasEmbeddedSignature cannot see those, and signing them would change their hash so it no longer matches the publisher's catalog.
+        private static readonly HashSet<String> CatalogSignedFiles = new HashSet<String>(StringComparer.OrdinalIgnoreCase)
+        {
+            "XAudio2_9.dll", // Microsoft
+        };
+
+        /// <summary>
+        /// True when the PE already has an Authenticode signature embedded (non-empty IMAGE_DIRECTORY_ENTRY_SECURITY),
+        /// e.g. Microsoft or Json.NET binaries. signtool would replace that signature, so those files are left as they are.
+        /// </summary>
+        private static Boolean HasEmbeddedSignature(String path)
+        {
+            using (FileStream fs = File.OpenRead(path))
+            using (BinaryReader br = new BinaryReader(fs))
+            {
+                if (fs.Length < 0x40 || br.ReadUInt16() != 0x5A4D) // MZ
+                    return false;
+                fs.Seek(0x3C, SeekOrigin.Begin);
+                UInt32 pe = br.ReadUInt32(); // e_lfanew
+                if (pe == 0 || (Int64)pe + 24 + 2 > fs.Length)
+                    return false;
+                fs.Seek(pe, SeekOrigin.Begin);
+                if (br.ReadUInt32() != 0x00004550) // PE\0\0
+                    return false;
+                // File positions are Int64 (FileStream.Seek / Length); widening before adding avoids 32-bit wrap-around.
+                Int64 optionalHeader = (Int64)pe + 24;
+                fs.Seek(optionalHeader, SeekOrigin.Begin);
+                UInt16 optionalMagic = br.ReadUInt16();
+                Int64 dataDirectories;
+                if (optionalMagic == 0x20B) // PE32+
+                    dataDirectories = optionalHeader + 112;
+                else if (optionalMagic == 0x10B) // PE32
+                    dataDirectories = optionalHeader + 96;
+                else
+                    return false;
+                if (dataDirectories + 5 * 8 > fs.Length)
+                    return false;
+                fs.Seek(dataDirectories + 4 * 8, SeekOrigin.Begin);
+                UInt32 certOffset = br.ReadUInt32();
+                UInt32 certSize = br.ReadUInt32();
+                return certOffset != 0 && certSize != 0;
+            }
+        }
 
         public Boolean Execute()
         {
@@ -209,16 +254,17 @@ namespace Memoria.MSBuild
         {
             FileInfo fileInfo = new FileInfo(file);
             if (
-                (
-                    fileInfo.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                fileInfo.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
                 ||
-                    fileInfo.Extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
-                ) &&
-                !fileInfo.Name.Contains("Microsoft.") &&
-                !fileInfo.Name.Contains("System.")
+                fileInfo.Extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
             )
             {
-                signPaths.Add(fileInfo.FullName);
+                if (CatalogSignedFiles.Contains(fileInfo.Name))
+                    _log.LogMessage(MessageImportance.High, "Not signing [{0}]: signed by its publisher through a Windows catalog.", fileInfo.Name);
+                else if (HasEmbeddedSignature(fileInfo.FullName))
+                    _log.LogMessage(MessageImportance.High, "Not signing [{0}]: already carries its publisher's signature.", fileInfo.Name);
+                else if (!signPaths.Contains(fileInfo.FullName))
+                    signPaths.Add(fileInfo.FullName);
             }
 
             packFileOperations.Add(new PackFileOperationArgs
@@ -271,9 +317,11 @@ namespace Memoria.MSBuild
         private void StartSigning()
         {
             List<string> arguments = ("sign /d \"Memoria Patcher for Modding FF9\" /td SHA256 /fd SHA256 /sha1 "+SignatureThumbprint+" /tr http://timestamp.digicert.com").Split(' ').ToList();
+            if (signPaths.Count == 0)
+                return;
             foreach (String path in signPaths)
             {
-                arguments.Add(path);
+                arguments.Add("\"" + path + "\"");
             }
             Process process = new Process
             {

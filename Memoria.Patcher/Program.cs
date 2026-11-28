@@ -15,6 +15,72 @@ namespace Memoria.Patcher
     {
         static Double ProgressPercent;
         static Boolean IsSteamOverlayFixed;
+        // File layout written by Memoria.MSBuild.Pack, then optionally signed:
+        //   [apphost exe] [packed data (gzip)] [trailer: 0x18 bytes] [signtool padding: 0-7 bytes] [Authenticode certificate table]
+        // The trailer is magic + uncompressedDataSize + compressedDataPosition; the last two locate the packed data.
+        // Unsigned files end with the trailer; signing adds the padding and the certificate table after it.
+        private const Int64 TrailerMagic = 0x004149524F4D454D; // MEMORIA\0
+        private const Int32 TrailerSize = 0x18;
+
+        /// <summary>
+        /// Returns the end of Memoria's appended data (packed data + trailer + any signtool padding): the start of the
+        /// Authenticode certificate table (PE DataDirectory[4], a raw file offset) when the file is signed, otherwise the file length.
+        /// </summary>
+        private static Int64 GetAppendedDataEnd(FileStream file, BinaryReader br)
+        {
+            try
+            {
+                file.Seek(0, SeekOrigin.Begin);
+                if (br.ReadUInt16() != 0x5A4D) // MZ
+                    return file.Length;
+                file.Seek(0x3C, SeekOrigin.Begin);
+                UInt32 pe = br.ReadUInt32(); // e_lfanew
+                if (pe == 0 || (Int64)pe + 24 + 2 > file.Length)
+                    return file.Length;
+                file.Seek(pe, SeekOrigin.Begin);
+                if (br.ReadUInt32() != 0x00004550) // PE\0\0
+                    return file.Length;
+                // File positions are Int64 (FileStream.Seek / Length); widening before adding avoids 32-bit wrap-around.
+                Int64 optionalHeader = (Int64)pe + 24;
+                file.Seek(optionalHeader, SeekOrigin.Begin);
+                UInt16 optionalMagic = br.ReadUInt16();
+                Int64 dataDirectories;
+                if (optionalMagic == 0x20B) // PE32+
+                    dataDirectories = optionalHeader + 112;
+                else if (optionalMagic == 0x10B) // PE32
+                    dataDirectories = optionalHeader + 96;
+                else
+                    return file.Length;
+                file.Seek(dataDirectories + 4 * 8, SeekOrigin.Begin); // IMAGE_DIRECTORY_ENTRY_SECURITY
+                UInt32 certOffset = br.ReadUInt32(); // raw file offset, not an RVA
+                UInt32 certSize = br.ReadUInt32();
+                if (certOffset != 0 && certSize != 0 && (Int64)certOffset + certSize == file.Length)
+                    return certOffset;
+            }
+            catch (EndOfStreamException)
+            {
+            }
+            return file.Length;
+        }
+
+        /// <summary>
+        /// Finds the trailer magic before <paramref name="appendedDataEnd"/>, skipping 0-7 bytes of signtool alignment padding,
+        /// and leaves the reader positioned just after the magic (at uncompressedDataSize).
+        /// </summary>
+        private static Boolean TrySeekPastTrailerMagic(FileStream file, BinaryReader br, Int64 appendedDataEnd)
+        {
+            for (Int32 padding = 0; padding < 8; padding++)
+            {
+                Int64 position = appendedDataEnd - TrailerSize - padding;
+                if (position < 0)
+                    break;
+                file.Seek(position, SeekOrigin.Begin);
+                if (br.ReadInt64() == TrailerMagic)
+                    return true;
+            }
+            return false;
+        }
+
         static void Main(String[] args)
         {
             try
@@ -141,20 +207,9 @@ namespace Memoria.Patcher
                     Console.Write("V ");
                     Console.ResetColor();
                     Console.WriteLine("Memoria.Patcher is Digitally signed, please wait while we validate");
-                    Int64 possition = -0x2920;
-                    bool Found = false;
-                    while (!Found && possition < -0x2700)
-                    {
-                        inputFile.Seek(possition, SeekOrigin.End);
-                        magicNumber = br.ReadInt64();
-                        if (magicNumber == 0x004149524F4D454D)
-                        {
-                            Found = true;
-                            break;
-                        }
-                        possition += 1;
-                    }
-                    if (!Found)
+                    // The certificate table's size depends on the signing chain, so locate the trailer from the PE header
+                    // instead of a fixed offset from the end of the file.
+                    if (!TrySeekPastTrailerMagic(inputFile, br, GetAppendedDataEnd(inputFile, br)))
                     {
                         Console.ForegroundColor = ConsoleColor.Red;
                         Console.Write("X ");

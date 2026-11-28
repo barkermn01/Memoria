@@ -67,18 +67,18 @@
         "PUBLIC_BASE_URL": "REPLACE_PUBLIC_BASE_URL",
         "PKI_BASE_URL": "http://pki.memoria.modcdn.win",
         "BOOTSTRAP_ADMIN_GITHUB_IDS": [37368],
-        "TURNSTILE_SITE_KEY": "REPLACE_TURNSTILE_SITE_KEY",
+        "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
         "EMAIL_FROM": "Memoria Signing <noreply@memoria.modcdn.win>"
       },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "memoria-signing",
-          "database_id": "REPLACE_D1_ID",
+          "database_id": "3e28a220-aca3-4a3b-938f-3681c88f5276",
           "migrations_dir": "migrations"
         }
       ],
-      "kv_namespaces": [{ "binding": "KV", "id": "REPLACE_KV_ID" }],
+      "kv_namespaces": [{ "binding": "KV", "id": "64fa9bdca6154dbb9f927b54092eb22f" }],
       "r2_buckets": [{ "binding": "SAMPLES", "bucket_name": "memoria-signing-samples" }],
       "send_email": [{ "name": "EMAIL" }],
       "services": [{ "binding": "SIGNER", "service": "memoria-signing-ca" }],

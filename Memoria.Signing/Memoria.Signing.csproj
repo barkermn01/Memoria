@@ -12,8 +12,20 @@
     Which Root this build trusts is decided HERE, at build time, and nowhere else (not by a server, a flag or an environment variable at runtime):
       dotnet build -p:MemoriaPki=Test                                   (default) the TEST Root: Memoria.Signing.Server/pki/root.crt.pem
       dotnet build -p:MemoriaPki=Production -p:MemoriaServerUrl=<url>   the PRODUCTION Root written by tools/pki-ceremony.ps1
+    Visual Studio: the "Production" solution configuration selects MemoriaPki=Production (optimised like Release). Its server URL is
+    -p:MemoriaServerUrl if given, otherwise publicBaseUrl from Memoria.Signing.Server/tools/.deploy-state.json (written by deploy-setup.ps1).
+    Debug and Release always stay on the TEST Root unless MemoriaPki is passed explicitly.
     MemoriaTestRootPem / MemoriaProductionRootPem can be overridden (the verification of the Production switch uses a throwaway root in a temp dir).
   -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Production'">
+    <MemoriaPki Condition="'$(MemoriaPki)' == ''">Production</MemoriaPki>
+    <Optimize>true</Optimize>
+    <DebugType>pdbonly</DebugType>
+    <DefineConstants>$(DefineConstants);TRACE</DefineConstants>
+    <_MemoriaDeployState>$(MSBuildThisFileDirectory)..\Memoria.Signing.Server\tools\.deploy-state.json</_MemoriaDeployState>
+    <_MemoriaDeployStateText Condition="'$(MemoriaServerUrl)' == '' And Exists('$(_MemoriaDeployState)')">$([System.IO.File]::ReadAllText('$(_MemoriaDeployState)'))</_MemoriaDeployStateText>
+    <MemoriaServerUrl Condition="'$(MemoriaServerUrl)' == '' And $([System.Text.RegularExpressions.Regex]::IsMatch('$(_MemoriaDeployStateText)', '&quot;publicBaseUrl&quot;\s*:\s*&quot;https://[^&quot;]+&quot;'))">$([System.Text.RegularExpressions.Regex]::Match('$(_MemoriaDeployStateText)', '&quot;publicBaseUrl&quot;\s*:\s*&quot;(https://[^&quot;]+)&quot;').Groups[1].Value)</MemoriaServerUrl>
+  </PropertyGroup>
   <PropertyGroup>
     <MemoriaPki Condition="'$(MemoriaPki)' == ''">Test</MemoriaPki>
     <MemoriaTestRootPem Condition="'$(MemoriaTestRootPem)' == ''">$(MSBuildThisFileDirectory)..\Memoria.Signing.Server\pki\root.crt.pem</MemoriaTestRootPem>
@@ -26,7 +38,7 @@
   <Target Name="ValidateMemoriaPki" BeforeTargets="BeforeBuild;BeforeCompile;CoreCompile">
     <Error Condition="'$(MemoriaPki)' != 'Test' And '$(MemoriaPki)' != 'Production'" Text="MemoriaPki must be 'Test' or 'Production' (got '$(MemoriaPki)')." />
     <Error Condition="!Exists('$(MemoriaRootPem)')" Text="The $(MemoriaPki) Root certificate was not found at '$(MemoriaRootPem)'. For Production run Memoria.Signing.Server\tools\pki-ceremony.ps1 first; for Test run Memoria.Signing.Server\tools\gen-test-pki.ps1." />
-    <Error Condition="'$(MemoriaPki)' == 'Production' And '$(MemoriaServerUrl)' == ''" Text="A Production build needs the deployed server URL: -p:MemoriaServerUrl=https://your-site.workers.dev" />
+    <Error Condition="'$(MemoriaPki)' == 'Production' And '$(MemoriaServerUrl)' == ''" Text="A Production build needs the deployed server URL: run Memoria.Signing.Server\tools\deploy-setup.ps1 (it saves it in tools\.deploy-state.json) or pass -p:MemoriaServerUrl=https://your-site.workers.dev" />
   </Target>
 
   <ItemGroup>

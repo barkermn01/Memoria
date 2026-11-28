@@ -100,13 +100,17 @@ function Set-StateValue($State, [string]$Name, $Value) {
   if ($State.PSObject.Properties[$Name]) { $State.$Name = $Value } else { $State | Add-Member -NotePropertyName $Name -NotePropertyValue $Value }
 }
 
-# npx wrangler wrapper that fails loudly. Runs in the server dir unless -Cwd is given.
+# Wrangler wrapper that fails loudly. Runs in the server dir unless -Cwd is given.
+# Always runs the server's own pinned wrangler (node_modules, from `npm ci`) by absolute path: `npx --no-install wrangler`
+# only searches the CURRENT directory's node_modules, so it fails when -Cwd is the empty temp dir used for account-level commands.
 function Invoke-Wrangler([string[]]$WranglerArgs, [string]$Cwd = $script:ServerDir, [switch]$AllowFail) {
+  $wranglerJs = Join-Path $script:ServerDir 'node_modules\wrangler\bin\wrangler.js'
+  if (-not (Test-Path $wranglerJs)) { throw "wrangler is not installed in $script:ServerDir. Run 'npm ci' there first." }
   Push-Location $Cwd
   $prev = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'   # wrangler/docker write progress to stderr; success is judged by the exit code
-    $out = & npx --no-install wrangler @WranglerArgs 2>&1 | ForEach-Object { "$_" }
+    $out = & node $wranglerJs @WranglerArgs 2>&1 | ForEach-Object { "$_" }
     $code = $LASTEXITCODE
   } finally { $ErrorActionPreference = $prev; Pop-Location }
   if ($code -ne 0 -and -not $AllowFail) { throw "wrangler $($WranglerArgs -join ' ') failed (exit $code):`n$($out -join "`n")" }

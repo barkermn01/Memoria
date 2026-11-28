@@ -53,6 +53,15 @@
   <PropertyGroup>
     <StartupObject>Memoria.Launcher.Program</StartupObject>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Production|AnyCPU'">
+    <OutputPath>..\Output\Launcher\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <Optimize>true</Optimize>
+    <DebugType>pdbonly</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <ErrorReport>prompt</ErrorReport>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Include="PresentationFramework" />
     <Reference Include="PresentationFramework.Aero2" />
@@ -285,30 +294,30 @@
     <PackageReference Include="SharpCompress" Version="0.48.1" />
   </ItemGroup>
   <ItemGroup>
-      <ProjectReference Include="..\Assembly-CSharp\Assembly-CSharp.csproj">
-          <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-          <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
-      </ProjectReference>
-      <ProjectReference Include="..\Memoria.Compiler\Memoria.Compiler.csproj">
-          <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-          <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
-      </ProjectReference>
-      <ProjectReference Include="..\Memoria.Injection\Memoria.Injection.vcxproj">
-          <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-          <SetPlatform>Platform=x64</SetPlatform>
-      </ProjectReference>
-      <ProjectReference Include="..\Memoria.MSBuild\Memoria.MSBuild.csproj">
-          <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-          <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
-      </ProjectReference>
-      <ProjectReference Include="..\Memoria.Scripts\Memoria.Scripts.csproj">
-          <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-          <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
-      </ProjectReference>
-      <ProjectReference Include="..\Memoria.SteamFix\Memoria.SteamFix.csproj">
-          <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-          <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
-      </ProjectReference>
+    <ProjectReference Include="..\Assembly-CSharp\Assembly-CSharp.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
+    <ProjectReference Include="..\Memoria.Compiler\Memoria.Compiler.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
+    <ProjectReference Include="..\Memoria.Injection\Memoria.Injection.vcxproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SetPlatform>Platform=x64</SetPlatform>
+    </ProjectReference>
+    <ProjectReference Include="..\Memoria.MSBuild\Memoria.MSBuild.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
+    <ProjectReference Include="..\Memoria.Scripts\Memoria.Scripts.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
+    <ProjectReference Include="..\Memoria.SteamFix\Memoria.SteamFix.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <Import Project="Memoria.Launcher.targets" />

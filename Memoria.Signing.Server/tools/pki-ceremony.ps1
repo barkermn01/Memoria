@@ -24,6 +24,8 @@
 .EXAMPLE
   .\tools\pki-ceremony.ps1 -RootKeyPath E:\memoria-root.key.enc.pem
 #>
+# Named parameters only: a mistyped `--Force` must fail, not be taken as the Root key path.
+[CmdletBinding(PositionalBinding = $false)]
 param(
   [string]$RootKeyPath,
   [string]$PkiBaseUrl = 'http://pki.memoria.modcdn.win',

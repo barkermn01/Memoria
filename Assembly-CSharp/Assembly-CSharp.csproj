@@ -42,6 +42,18 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>CS0414;CS0649;CS0169;CS0108;CS0618;CS8632</NoWarn>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Production|AnyCPU'">
+    <OutputPath>..\Output\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <NoWarn>CS0414;CS0649;CS0169;CS0108;CS0618;CS8632</NoWarn>
+    <NoStdLib>true</NoStdLib>
+    <DebugType>pdbonly</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <ErrorReport>prompt</ErrorReport>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Include="Assembly-CSharp-firstpass">
       <HintPath>..\References\Assembly-CSharp-firstpass.dll</HintPath>
@@ -1447,12 +1459,12 @@
     <Compile Include="Unity\IO\Compression\SR.cs" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Memoria.Prime\Memoria.Prime.csproj"/>
-    <ProjectReference Include="..\Memoria.XInputDotNetPure\Memoria.XInputDotNetPure.csproj"/>
-    <ProjectReference Include="..\UnityEngine.UI\UnityEngine.UI.csproj"/>
+    <ProjectReference Include="..\Memoria.Prime\Memoria.Prime.csproj" />
+    <ProjectReference Include="..\Memoria.XInputDotNetPure\Memoria.XInputDotNetPure.csproj" />
+    <ProjectReference Include="..\UnityEngine.UI\UnityEngine.UI.csproj" />
     <ProjectReference Include="..\SaXAudio\SaXAudio.vcxproj">
-        <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-        <SetPlatform>Platform=x64</SetPlatform>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SetPlatform>Platform=x64</SetPlatform>
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>

@@ -14,6 +14,8 @@
 .PARAMETER DryRun      Validate only (no deploy, no cloud calls).
 .PARAMETER PublicBaseUrl  Override the URL used for --dry-run (default: the one saved by deploy-setup).
 #>
+# Named parameters only: a mistyped `--DryRun` must fail, not be taken as the URL (and then do a real deploy).
+[CmdletBinding(PositionalBinding = $false)]
 param([switch]$SkipChecks, [switch]$DryRun, [string]$PublicBaseUrl)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib-common.ps1')

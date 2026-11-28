@@ -17,6 +17,8 @@
 .PARAMETER Subdomain     Your workers.dev account subdomain (the "<subdomain>" in https://memoria-signing.<subdomain>.workers.dev).
 .PARAMETER TurnstileSiteKey  The PUBLIC Turnstile site key of the widget you created for the workers.dev host.
 #>
+# Named parameters only: a mistyped `--ResetSecrets` must fail, not be taken as the subdomain.
+[CmdletBinding(PositionalBinding = $false)]
 param(
   [switch]$ResetSecrets,
   [string]$Subdomain,
