@@ -32,7 +32,8 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Production|AnyCPU'">
     <OutputPath>..\References\</OutputPath>
-    <DefineConstants>TRACE</DefineConstants>
+    <!-- Production = signed release: Pack.cs signs every packed file and the Patcher (needs signtool.exe and the signing key). -->
+    <DefineConstants>TRACE;NEEDS_SIGNING</DefineConstants>
     <Optimize>true</Optimize>
     <DebugType>pdbonly</DebugType>
     <PlatformTarget>AnyCPU</PlatformTarget>

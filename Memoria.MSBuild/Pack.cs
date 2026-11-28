@@ -1,4 +1,4 @@
-﻿//#define NEEDS_SIGNING
+﻿// Signing (NEEDS_SIGNING) is switched on by the Production configuration in Memoria.MSBuild.csproj; Debug and Release never sign.
 
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
